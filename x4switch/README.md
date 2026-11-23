@@ -18,13 +18,19 @@ one mode to the other. So the switch is a small launcher that sets the mode and 
 
 **Cockpit** (the game must be closed — X4Switch never closes or kills it):
 1. checks the game exe, the kit and the hook files (`native\out\launcher.exe`, `x4c3hook.dll`);
-2. checks the monitor arrangement with the kit (`x4cockpit3.ps1 -Json`) — unless a rectangle is set in Settings;
-3. runs the kit's `cockpit.ps1 on` (config.xml backup, cockpit values, companion "skip window" flag);
-4. starts the game through the kit's `cockpit-launch.ps1` (launcher started **detached** via WMI) and shows its
+2. side monitors (unless a rectangle is set in Settings): with `sideScaling` `dsr` (default) the kit's
+   `fix-displays.ps1 -Sides dsr -NoConfirm -Json` puts them into the DSR mode that matches the centre monitor's pixel
+   size (2560×1440 next to a 3440×1440 ultrawide) — only if the driver offers it on both, otherwise they stay native
+   and the window says so; with `native` they are put into / kept in their native mode. Never fatal: step 3 decides;
+3. checks the monitor arrangement with the kit (`x4cockpit3.ps1 -Json`) — unless a rectangle is set in Settings;
+4. runs the kit's `cockpit.ps1 on` (config.xml backup, cockpit values, companion "skip window" flag); resolution and
+   `menuwidthscale` follow the same window (7280×1440 / 0.47, or 8560×1440 / 0.4 with DSR sides);
+5. starts the game through the kit's `cockpit-launch.ps1` (launcher started **detached** via WMI) and shows its
    result: hook **ACTIVE**, or "started without the hook" with the reason from the launcher/hook logs.
 
 **Single monitor + dashboard** (game closed):
-1. runs the kit's `cockpit.ps1 off` (previous config values back, flag removed; "already off" is fine);
+1. runs the kit's `cockpit.ps1 off` (previous config values back, flag removed; "already off" is fine), then
+   `fix-displays.ps1 -Sides native` (side monitors back to 1920×1080 at y=180; "already" if they are);
 2. starts `X4.exe` normally and **detached** (WMI `Win32_Process.Create`) with your game arguments;
 3. the dashboard: if the companion watcher is running, it opens the dashboard (X4Switch only waits until it is
    there); otherwise X4Switch runs the companion's own `watch_x4.ps1 -Once`, which starts the server hidden and
@@ -83,7 +89,8 @@ hook, 4 usage, 5 another X4Switch instance is busy.
 All keys are optional — see `settings.example.json`. Defaults are relative to X4Switch's own folder:
 the game is `..\..\X4.exe`, the kit `..\x4cockpit3`, the companion `..\x4companion`. Nothing user- or drive-specific
 is compiled in. The Settings window edits: game path, game arguments (none unless you set them), cockpit rectangle
-override, language, and "close the manager after starting the game".
+override, language, "close the manager after starting the game", and "Cockpit: side monitors in matching DSR mode"
+(`sideScaling`: on = `dsr`, off = `native`). A kit without `fix-displays.ps1` simply leaves the monitors alone.
 
 ## What it never does
 
@@ -110,7 +117,9 @@ against fakes only: the kit's `testtarget.exe` as a fake `X4.exe` (fully transpa
 itself), copies of the kit and companion scripts in a temporary game tree, a synthetic `config.xml`, synthetic monitor
 layouts, a PowerShell stub server on a test port, a stub browser window (transparent, off-screen) and a test mutex
 name. It covers both modes, switch without starting, dry runs, every refusal (game running, arrangement, missing hook
-file, invalid rectangle, missing companion), the fail-safe result, the watcher-running path (exactly one window),
+file, invalid rectangle, missing companion), the fail-safe result, the side-monitor step against a `fix-displays.ps1`
+contract stub (order, arguments, DSR unavailable / refused, dry run, the 8560×1440 DSR layout — the real script is
+never run by the tests), the watcher-running path (exactly one window),
 detached starts surviving a killed manager (kill-on-close job), single instance, settings auto-detection, language
 selection, remembering the last choice, log rotation, and a GUI smoke test (window created hidden and never shown,
 every control text dumped in both languages, an off-screen render of the window). `X4Switch.exe --selftest` runs the

@@ -140,6 +140,7 @@ void settings_init(Settings *s, const wchar_t *exeDir, const wchar_t *settingsFi
     if (logDir && *logDir) full_path(s->logDir, X4S_PATH, logDir);
     else path_join(s->logDir, X4S_PATH, s->exeDir, L"logs");
     wcopy(s->lastMode, 16, L"cockpit");
+    wcopy(s->sideScaling, 16, L"dsr");
     s->launchWaitSeconds = 30; s->dashboardWaitSeconds = 30;
 }
 
@@ -164,6 +165,8 @@ int settings_load(Settings *s) {
     sget(d, L"gameExe", s->gameExe, X4S_PATH);
     sget(d, L"gameArgs", s->gameArgs, 1024);
     sget(d, L"rect", s->rect, 64);
+    sget(d, L"sideScaling", s->sideScaling, 16);
+    if (wcscmp(s->sideScaling, L"native")) wcopy(s->sideScaling, 16, L"dsr");
     s->closeAfterStart = jbool(d, L"closeAfterStart", 0);
     sget(d, L"cockpitDir", s->cockpitDir, X4S_PATH);
     sget(d, L"companionDir", s->companionDir, X4S_PATH);
@@ -219,6 +222,7 @@ int settings_save(Settings *s) {
     jset_str(d, L"gameExe", s->gameExe);
     jset_str(d, L"gameArgs", s->gameArgs);
     jset_str(d, L"rect", s->rect);
+    jset_str(d, L"sideScaling", s->sideScaling);
     jset_bool(d, L"closeAfterStart", s->closeAfterStart);
     jset_str(d, L"cockpitDir", s->cockpitDir);
     jset_str(d, L"companionDir", s->companionDir);
@@ -532,6 +536,14 @@ static void cockpit_common_args(const Settings *s, wchar_t *args, int cap) {
     if (s->cockpitSettingsFile[0]) arg_add(args, cap, L"-SettingsFile", s->cockpitSettingsFile);
 }
 
+/* cockpit.ps1 / cockpit-launch.ps1: the window its 'auto' values (resolution, menuwidthscale) follow - the rectangle
+ * override, and/or the synthetic monitor list (tests); neither = the live arrangement. "-Rect:" because a rectangle
+ * may start with '-' (-2560,0,8560,1440). */
+static void cockpit_window_args(const Settings *s, wchar_t *args, int cap) {
+    if (s->rect[0]) { wchar_t q[200]; quote_arg(q, 200, s->rect); wcat(args, cap, L" -Rect:"); wcat(args, cap, q); }
+    if (s->monitorsJson[0]) arg_add(args, cap, L"-MonitorsJson", s->monitorsJson);
+}
+
 typedef struct { const Settings *s; Status *st; } SlowCtx;
 
 static DWORD WINAPI slow_cfg(LPVOID p) {
@@ -540,6 +552,7 @@ static DWORD WINAPI slow_cfg(LPVOID p) {
     wchar_t sc[X4S_PATH], args[3000] = L"status -Json";
     kit_path(s, L"cockpit.ps1", sc);
     cockpit_common_args(s, args, 3000);
+    cockpit_window_args(s, args, 3000);
     ScriptRun r;
     if (!file_exists(sc)) { st->cfgKnown = 0; wcopy(st->cfgError, 300, sc); }
     else if (run_script(s, sc, args, 60, NULL, 1, &r) && r.json) {
@@ -660,6 +673,7 @@ void status_card(const Status *st, int mode, wchar_t *out, int cap, int *color) 
 JVal *status_json(const Status *st, const Settings *s) {
     JVal *o = jnew(J_OBJ), *g = jnew(J_OBJ), *c = jnew(J_OBJ), *l = jnew(J_OBJ), *d = jnew(J_OBJ), *h = jnew(J_OBJ), *p = jnew(J_OBJ);
     jset_str(o, L"tool", L"x4switch"); jset_str(o, L"version", X4S_VERSION); jset_str(o, L"language", i18n_lang());
+    jset_str(o, L"sideScaling", s->sideScaling);
     jset_str(p, L"exeDir", s->exeDir); jset_str(p, L"settings", s->settingsPath); jset_str(p, L"logDir", s->logDir);
     jset_str(p, L"gameExe", s->rGameExe); jset_str(p, L"cockpitDir", s->rCockpitDir); jset_str(p, L"companionDir", s->rCompanionDir);
     jset_str(p, L"launcherLogDir", s->rLauncherLogDir);
@@ -733,6 +747,33 @@ static int check_layout(const Settings *s, const Reporter *r, ActionResult *res,
     }
     script_free(&o);
     return 1;
+}
+
+/* The side monitors' mode through the kit's fix-displays.ps1 -Sides dsr|native (only the two side monitors change;
+ * no dialog - the kit reads the result back and restores the previous settings if it does not match). Never fatal:
+ * the monitor-arrangement check that follows is the gate. Skipped when the kit has no fix-displays.ps1. */
+static void side_scaling(const Settings *s, const wchar_t *want, int dryRun, const Reporter *r) {
+    wchar_t sc[X4S_PATH]; kit_path(s, L"fix-displays.ps1", sc);
+    if (!file_exists(sc)) { log_line(L"side monitors: %ls not found - left as they are", sc); return; }
+    int dsr = !wcscmp(want, L"dsr");
+    wchar_t args[200]; wfmt(args, 200, L"-Sides %ls -NoConfirm -Json%ls", dsr ? L"dsr" : L"native", dryRun ? L" -WhatIf" : L"");
+    rep(r, K_STEP, tr(M_SIDES_STEP), tr(dsr ? S_SIDES_DSR : S_SIDES_NATIVE));
+    ScriptRun o;
+    if (!run_script(s, sc, args, 120, r, 0, &o)) { rep(r, K_WARN, tr(M_SIDES_FAILED), L"fix-displays.ps1 could not be started"); return; }
+    const wchar_t *res = o.json ? jstr(o.json, L"result", L"") : L"";
+    const wchar_t *tg = o.json ? jstr(o.json, L"target", L"") : L"";
+    if (!wcscmp(res, L"applied")) rep(r, K_OK, tr(M_SIDES_APPLIED), tg);
+    else if (!wcscmp(res, L"already")) rep(r, K_OK, tr(M_SIDES_ALREADY), tg);
+    else if (!wcscmp(res, L"whatif")) rep(r, K_INFO, tr(M_SIDES_WHATIF), tg);
+    else if (!wcscmp(res, L"dsr-unavailable")) rep(r, K_INFO, L"%ls", tr(M_SIDES_NO_DSR));
+    else {
+        wchar_t why[700];
+        if (o.timedOut) wcopy(why, 700, L"timeout");
+        else if (o.json) wfmt(why, 700, L"%ls (%ls)", res[0] ? res : L"?", jstr(o.json, L"message", L""));
+        else wfmt(why, 700, L"no result (exit %lu)", o.exitCode);
+        rep(r, K_WARN, tr(M_SIDES_FAILED), why);
+    }
+    script_free(&o);
 }
 
 typedef struct { int opened, present, other, failed, gameMissing; wchar_t last[700]; } DashOut;
@@ -817,6 +858,8 @@ void action_mode(const Settings *s, int mode, int start, int dryRun, const Repor
             if (!rect_valid(s->rect)) { wfmt(m, 1500, tr(M_RECT_BAD), s->rect); rep(r, K_ERR, L"%ls", m); res_set(res, RC_REFUSED, L"refused-rect", m); return; }
             rep(r, K_INFO, tr(M_RECT_USED), s->rect);
         } else {
+            /* side monitors first (DSR mode matching the centre, or native), then the arrangement check reads the result */
+            side_scaling(s, s->sideScaling, dryRun, r);
             int ok = 0;
             if (!check_layout(s, r, res, &ok)) return;
             if (!ok) { wcopy(res->result, 64, L"refused-layout"); return; }
@@ -824,6 +867,7 @@ void action_mode(const Settings *s, int mode, int start, int dryRun, const Repor
         /* config.xml -> cockpit values (the kit makes the backup, writes only its keys, sets the companion flag) */
         wcopy(args, 3000, L"on -Json"); if (dryRun) wcat(args, 3000, L" -WhatIf");
         cockpit_common_args(s, args, 3000);
+        cockpit_window_args(s, args, 3000);   /* resolution / menuwidthscale follow the same window as the launch */
         ScriptRun o;
         if (!run_kit(s, L"cockpit.ps1", args, 90, r, &o, res)) return;
         const wchar_t *cr = jstr(o.json, L"result", L"");
@@ -847,8 +891,7 @@ void action_mode(const Settings *s, int mode, int start, int dryRun, const Repor
         if (dryRun) wcat(args, 3000, L" -WhatIf");
         cockpit_common_args(s, args, 3000);
         if (s->gameArgs[0]) { wchar_t q[2400]; quote_arg(q, 2400, s->gameArgs); wcat(args, 3000, L" -GameArgs:"); wcat(args, 3000, q); }
-        if (s->rect[0]) arg_add(args, 3000, L"-Rect", s->rect);
-        else if (s->monitorsJson[0]) arg_add(args, 3000, L"-MonitorsJson", s->monitorsJson);
+        cockpit_window_args(s, args, 3000);
         if (s->cockpitLogDir[0]) arg_add(args, 3000, L"-LogDir", s->cockpitLogDir);
         { wchar_t ws_[16]; wfmt(ws_, 16, L"%d", s->launchWaitSeconds); arg_add(args, 3000, L"-WaitSeconds", ws_); }
         rep(r, K_STEP, L"%ls", tr(M_LAUNCHING_COCKPIT));
@@ -871,6 +914,7 @@ void action_mode(const Settings *s, int mode, int start, int dryRun, const Repor
     if (kit) {
         wcopy(args, 3000, L"off -Json"); if (dryRun) wcat(args, 3000, L" -WhatIf");
         cockpit_common_args(s, args, 3000);
+        cockpit_window_args(s, args, 3000);
         ScriptRun o;
         if (!run_kit(s, L"cockpit.ps1", args, 90, r, &o, res)) return;
         const wchar_t *cr = jstr(o.json, L"result", L"");
@@ -884,6 +928,7 @@ void action_mode(const Settings *s, int mode, int start, int dryRun, const Repor
         else if (!wcsncmp(cr, L"refused", 7)) { wfmt(m, 1500, tr(M_CFG_REFUSED), jstr(o.json, L"message", cr)); rep(r, K_ERR, L"%ls", m); res_set(res, RC_REFUSED, cr, m); script_free(&o); return; }
         else { wfmt(m, 1500, tr(M_CFG_ERROR), jstr(o.json, L"message", cr)); rep(r, K_ERR, L"%ls", m); res_set(res, RC_ERROR, L"config-error", m); script_free(&o); return; }
         script_free(&o);
+        side_scaling(s, L"native", dryRun, r);   /* side monitors back to their normal mode for the desktop */
     } else rep(r, K_WARN, L"%ls", tr(M_SKIP_KIT_SINGLE));
     if (!start) { rep(r, K_OK, L"%ls", tr(M_SWITCHED_SINGLE)); res_set(res, RC_OK, dryRun ? L"whatif" : L"switched", tr(M_SWITCHED_SINGLE)); return; }
 
@@ -978,6 +1023,12 @@ int core_selftest(const Reporter *r) {
     CHECK(!_wcsicmp(s.rCompanionDir, L"C:\\Games\\X4\\tools\\x4companion"), L"paths: sibling x4companion");
     CHECK(!_wcsicmp(s.rLauncherLogDir, L"C:\\Games\\X4\\tools\\x4cockpit3\\native\\out"), L"paths: launcher log dir");
     CHECK(s.rPort == 8788 && !wcscmp(s.rWindowTitle, L"X4 Companion"), L"paths: companion defaults (port 8788, title)");
+    CHECK(!wcscmp(s.sideScaling, L"dsr"), L"settings: sideScaling defaults to dsr");
+    {
+        wchar_t a[3000] = L""; Settings t = s; wcopy(t.rect, 64, L"-2560,0,8560,1440"); t.monitorsJson[0] = 0;
+        cockpit_window_args(&t, a, 3000);
+        CHECK(!wcscmp(a, L" -Rect:-2560,0,8560,1440"), L"args: a rectangle starting with '-' is passed as -Rect:<value>");
+    }
     json_free(s.doc);
     CHECK(wcscmp(tr_lang(L"en", S_COCKPIT_TITLE), tr_lang(L"hu", S_COCKPIT_TITLE)) != 0, L"i18n: en and hu differ");
 #undef CHECK

@@ -106,9 +106,32 @@ usual config values: close the game, `cockpit-off.cmd`. To remove the native par
 **Credit:** window-redirection idea learned from hubertdungen/x4-triple-screen (MIT); this is an independent
 implementation (own launcher, IAT patching instead of a hook library, own tests). Its source was read, not used.
 
+## DSR side monitors (same pixel size as the centre monitor)
+
+The Dells (60×34 cm, 1920×1080) and the ultrawide (80×34 cm, 3440×1440) have the same physical height, so a native
+Dell pixel is 1.33× larger and the picture on the sides does not line up with the centre. With NVIDIA DLDSR 1.78×
+enabled the driver offers the Dells 2560×1440 (0.234 mm per virtual pixel vs 0.233 mm on the ultrawide):
+
+```bat
+fix-displays.cmd -Sides dsr       :: Dells 2560x1440@60 at x=-2560 / x=3440, y=0 -> cockpit -2560,0,8560,1440
+fix-displays.cmd -Sides native    :: Dells back to 1920x1080@60 at x=-1920 / x=3440, y=180
+fix-displays.cmd -Sides dsr -WhatIf
+```
+
+`-Sides` touches only the side monitors (nothing is switched on or off; the ultrawide keeps its mode; a laptop panel
+that is on moves along to the left). It uses only modes the driver lists: without 2560×1440 on both Dells it says
+"DSR is not enabled" and changes nothing (exit 4). Run by hand it asks "keep?" on every screen (20 s, then back);
+the launch manager calls it with `-NoConfirm -Json` (the result is read back, a mismatch restores the previous
+settings). The layout code accepts both geometries (two equal 1920×1080 sides at y=180, or two equal 2560×1440 sides
+at y=0, also by the geometry fallback); the rectangle comes from the live layout. `cockpit.ps1` writes
+`res_width`/`res_height`/`menuwidthscale` from that rectangle when they are `auto` (the default): 7280×1440 / 0.47,
+or 8560×1440 / 0.4 with DSR sides; `fov` is not width-dependent (Hor+: same window height, same vertical angle).
+`cockpit-on` with `auto` values refuses when the arrangement does not match (or give `-Rect`).
+
 ## Machine-readable results (`-Json`) and the launch manager
 
-`cockpit.ps1 <status|on|off> -Json`, `cockpit-launch.ps1 -Json` and `x4cockpit3.ps1 -Json` (check mode) print their
+`cockpit.ps1 <status|on|off> -Json`, `cockpit-launch.ps1 -Json`, `x4cockpit3.ps1 -Json` (check mode) and
+`fix-displays.ps1 -Sides dsr|native -Json` print their
 normal text and then ONE line `@@X4JSON {...}` (compact JSON, non-ASCII escaped); exit codes are unchanged. The fields
 are listed at the top of each script. The launch manager [`../x4switch`](../x4switch) (`X4Switch.exe`) uses exactly
 these entry points to switch the mode and start the game; this kit keeps working on its own without it.

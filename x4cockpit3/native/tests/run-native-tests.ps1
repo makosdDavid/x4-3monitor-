@@ -334,10 +334,14 @@ try {
   }
   $c = CL @('-WhatIf', '-SettingsFile', $sf, '-MonitorsJson', $topoOk)
   Assert ($c.Code -eq 2 -and $c.Out -match 'cockpit mode is not ON' -and $c.Out -match 'cockpit-on\.cmd') 'C1 cockpit mode off: refused, tells to run cockpit-on' $c.Out
-  $on = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'cockpit.ps1') on -SettingsFile $sf 2>&1 | Out-String
+  $on = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'cockpit.ps1') on -SettingsFile $sf -MonitorsJson $topoOk 2>&1 | Out-String
   Assert ($LASTEXITCODE -eq 0) 'C2 (setup) cockpit.ps1 on for the test profile' $on
   $c = CL @('-WhatIf', '-SettingsFile', $sf, '-MonitorsJson', $topoOk, '-GameArgs', '-debug all -logfile debug.log')
   Assert ($c.Code -eq 0 -and $c.Out -match '--rect -1920,0,7280,1440' -and $c.Out -match ' -- -debug all -logfile debug\.log' -and $c.Out -match 'WhatIf: nothing started') 'C2 target arrangement: rectangle -1920,0 7280x1440, game args passed, WhatIf' $c.Out
+  $topoDsr = Join-Path $run 'topo-dsr.json'
+  @((M 'DISPLAY3' 'DELD05F' 'DELL P2714H' -2560 0 2560 1440 $false), (M 'DISPLAY2' 'AUS3438' 'VG34VQL3A' 0 0 3440 1440 $true), (M 'DISPLAY1' 'DELD05F' 'DELL P2714H' 3440 0 2560 1440 $false)) | ConvertTo-Json | Set-Content -LiteralPath $topoDsr -Encoding UTF8
+  $c = CL @('-WhatIf', '-SettingsFile', $sf, '-MonitorsJson', $topoDsr)
+  Assert ($c.Code -eq 0 -and $c.Out -match '--rect -2560,0,8560,1440' -and $c.Out -match 'warning: config res 7280x1440 differs from the window 8560x1440') 'C2d DSR side monitors (2560x1440 at y=0): rectangle -2560,0 8560x1440; config still 7280 = warning' $c.Out
   $c = CL @('-WhatIf', '-SettingsFile', $sf, '-MonitorsJson', $topoBad)
   Assert ($c.Code -eq 2 -and $c.Out -match 'REFUSED: the Windows monitor arrangement does not match') 'C3 mismatching arrangement: refused' $c.Out
   $c = CL @('-WhatIf', '-Force', '-SettingsFile', $sf, '-MonitorsJson', $topoBad)

@@ -24,7 +24,7 @@ static COLORREF level_color(int c) { switch (c) { case C_OK: return COK; case C_
 enum { ID_CARD_C = 101, ID_CARD_S, ID_START, ID_SWITCH, ID_DASH, ID_MON, ID_LOGS, ID_SETTINGS, ID_REFRESH, ID_LANG,
        ID_ROW0 = 120, ID_DETAILS = 130,
        ID_S_GAME = 201, ID_S_BROWSE, ID_S_ARGS, ID_S_RECT, ID_S_LAUTO, ID_S_LEN, ID_S_LHU, ID_S_CLOSE, ID_S_SAVE, ID_S_CANCEL,
-       ID_S_L1, ID_S_L2, ID_S_L3, ID_S_L4, ID_S_H2, ID_S_H3, ID_S_PATHS, ID_S_ERR };
+       ID_S_L1, ID_S_L2, ID_S_L3, ID_S_L4, ID_S_H2, ID_S_H3, ID_S_PATHS, ID_S_ERR, ID_S_DSR };
 #define WM_APP_LINE (WM_APP + 1)
 #define WM_APP_DONE (WM_APP + 2)
 #define WM_APP_STATUS (WM_APP + 3)
@@ -40,8 +40,8 @@ typedef struct {
     HBRUSH brBg, brSurf, brEdit;
     HWND card[2], start, sec[6], lang, row[5], details;
     /* settings window */
-    HWND sGame, sArgs, sRect, sLang[3], sClose, sErr;
-    int sLangSel, sCloseOn;
+    HWND sGame, sArgs, sRect, sLang[3], sClose, sDsr, sErr;
+    int sLangSel, sCloseOn, sDsrOn;
     WNDPROC btnProc;
 } App;
 static App A;
@@ -205,6 +205,7 @@ static void draw_item(DRAWITEMSTRUCT *di) {
     if (id == ID_CARD_C || id == ID_CARD_S) draw_card(di->hDC, di->rcItem, id == ID_CARD_C ? MODE_COCKPIT : MODE_SINGLE, di->itemState, hover);
     else if (id >= ID_ROW0 && id < ID_ROW0 + 5) draw_row(di->hDC, di->rcItem, h);
     else if (id == ID_S_CLOSE) draw_toggle(di->hDC, di->rcItem, h, di->itemState, hover, A.sCloseOn);
+    else if (id == ID_S_DSR) draw_toggle(di->hDC, di->rcItem, h, di->itemState, hover, A.sDsrOn);
     else if (id >= ID_S_LAUTO && id <= ID_S_LHU) draw_button(di->hDC, di->rcItem, h, di->itemState, hover, 0, A.sLangSel == id - ID_S_LAUTO);
     else draw_button(di->hDC, di->rcItem, h, di->itemState, hover, id == ID_START || id == ID_S_SAVE, 0);
 }
@@ -527,7 +528,7 @@ static HWND mkedit(HWND p, int id, const wchar_t *t) {
 }
 
 #define SW_ 660
-#define SH_ 470
+#define SH_ 512
 static void settings_layout(HWND w) {
     int M = S(24), X = S(SW_) - 2 * M;
     MoveWindow(GetDlgItem(w, ID_S_L1), M, S(20), X, S(20), FALSE);
@@ -542,10 +543,11 @@ static void settings_layout(HWND w) {
     MoveWindow(GetDlgItem(w, ID_S_L4), M, S(234), X, S(20), FALSE);
     for (int i = 0; i < 3; i++) MoveWindow(A.sLang[i], M + i * S(136), S(258), S(128), S(32), FALSE);
     MoveWindow(A.sClose, M, S(304), X, S(32), FALSE);
-    MoveWindow(GetDlgItem(w, ID_S_PATHS), M, S(346), X, S(52), FALSE);
-    MoveWindow(A.sErr, M, S(400), X - S(250), S(40), FALSE);
-    MoveWindow(GetDlgItem(w, ID_S_CANCEL), M + X - S(240), S(410), S(112), S(36), FALSE);
-    MoveWindow(GetDlgItem(w, ID_S_SAVE), M + X - S(118), S(410), S(118), S(36), FALSE);
+    MoveWindow(A.sDsr, M, S(344), X, S(32), FALSE);
+    MoveWindow(GetDlgItem(w, ID_S_PATHS), M, S(388), X, S(52), FALSE);
+    MoveWindow(A.sErr, M, S(442), X - S(250), S(40), FALSE);
+    MoveWindow(GetDlgItem(w, ID_S_CANCEL), M + X - S(240), S(452), S(112), S(36), FALSE);
+    MoveWindow(GetDlgItem(w, ID_S_SAVE), M + X - S(118), S(452), S(118), S(36), FALSE);
 }
 
 static void settings_close(void) {
@@ -566,6 +568,7 @@ static void settings_save_ui(void) {
     wcscpy(A.s->gameExe, game); wcscpy(A.s->gameArgs, args); wcscpy(A.s->rect, rect);
     wcscpy(A.s->language, A.sLangSel == 1 ? L"en" : A.sLangSel == 2 ? L"hu" : L"");
     A.s->closeAfterStart = A.sCloseOn;
+    wcscpy(A.s->sideScaling, A.sDsrOn ? L"dsr" : L"native");
     settings_save(A.s);
     settings_resolve(A.s);
     i18n_set(A.s->language);
@@ -593,6 +596,7 @@ static LRESULT CALLBACK set_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int id = LOWORD(w);
         if (id >= ID_S_LAUTO && id <= ID_S_LHU) { A.sLangSel = id - ID_S_LAUTO; for (int i = 0; i < 3; i++) InvalidateRect(A.sLang[i], NULL, FALSE); }
         else if (id == ID_S_CLOSE) { A.sCloseOn = !A.sCloseOn; InvalidateRect(A.sClose, NULL, FALSE); }
+        else if (id == ID_S_DSR) { A.sDsrOn = !A.sDsrOn; InvalidateRect(A.sDsr, NULL, FALSE); }
         else if (id == ID_S_SAVE) settings_save_ui();
         else if (id == ID_S_CANCEL) settings_close();
         else if (id == ID_S_BROWSE) {
@@ -636,6 +640,8 @@ static void settings_open(void) {
     A.sLangSel = !wcscmp(A.s->language, L"en") ? 1 : !wcscmp(A.s->language, L"hu") ? 2 : 0;
     A.sClose = mkbtn(w, ID_S_CLOSE, tr(S_SET_CLOSE));
     A.sCloseOn = A.s->closeAfterStart;
+    A.sDsr = mkbtn(w, ID_S_DSR, tr(S_SET_DSR));
+    A.sDsrOn = wcscmp(A.s->sideScaling, L"native") != 0;
     wchar_t paths[3 * X4S_PATH + 200]; _snwprintf(paths, 3 * X4S_PATH + 200, tr(S_SET_PATHS), A.s->rCockpitDir, A.s->rCompanionDir, A.s->settingsPath);
     paths[3 * X4S_PATH + 199] = 0;
     HWND hp = mklabel(w, ID_S_PATHS, paths, SS_PATHELLIPSIS); SendMessageW(hp, WM_SETFONT, (WPARAM)A.fSmall, FALSE);
@@ -656,7 +662,7 @@ static int keydown(MSG *msg) {
         if (msg->wParam == VK_ESCAPE) { settings_close(); return 1; }
         if (msg->wParam == VK_RETURN) {
             int id = GetDlgCtrlID(f);
-            if (id == ID_S_CANCEL || id == ID_S_BROWSE || (id >= ID_S_LAUTO && id <= ID_S_CLOSE)) SendMessageW(f, BM_CLICK, 0, 0);
+            if (id == ID_S_CANCEL || id == ID_S_BROWSE || (id >= ID_S_LAUTO && id <= ID_S_CLOSE) || id == ID_S_DSR) SendMessageW(f, BM_CLICK, 0, 0);
             else settings_save_ui();
             return 1;
         }

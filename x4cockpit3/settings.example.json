@@ -17,13 +17,13 @@
   "yTolerancePx": 8,
   "fovBaseAspect": 1.7778,
   "cockpit": {
-    "_comment": "Exactly these config.xml keys are written by cockpit-on (set one to null to leave it alone).",
+    "_comment": "Exactly these config.xml keys are written by cockpit-on (set one to null to leave it alone). auto = follows the cockpit window of the live monitor arrangement: res 7280x1440 and menuwidthscale 0.47 with 1920x1080 side monitors, 8560x1440 and 0.40 with 2560x1440 (DSR) side monitors.",
     "fullscreen": "false",
     "borderless": "false",
-    "res_width": "7280",
-    "res_height": "1440",
+    "res_width": "auto",
+    "res_height": "auto",
     "fov": "0.6667",
-    "menuwidthscale": "0.47",
+    "menuwidthscale": "auto",
     "confinemouse": "true"
   }
 }

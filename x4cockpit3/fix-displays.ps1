@@ -20,6 +20,19 @@ Usage:
   fix-displays.ps1 -WhatIf    only show what it would set (changes nothing)
   fix-displays.ps1 -Revert    go back to the settings saved before the last apply
   fix-displays.ps1 -Swap      the two Dells are the other way round (left <-> right)
+
+Side monitors only (nothing is switched on or off, the ultrawide keeps its mode; same "keep?" dialog):
+  fix-displays.ps1 -Sides dsr       Dells to the DSR mode that matches the ultrawide's pixel size: 2560x1440@60
+                                    at x=-2560 / x=3440, y=0 (cockpit render rectangle -2560,0,8560,1440).
+                                    Only if the driver offers 2560x1440 on BOTH Dells; otherwise "DSR is not
+                                    enabled" and nothing is changed (exit 4).
+  fix-displays.ps1 -Sides native    Dells back to 1920x1080@60 at x=-1920 / x=3440, y=180.
+  -WhatIf                           only show it (with the driver's own test of every mode)
+  -NoConfirm -Json                  for the launch manager: no dialog (the result is read back instead and the
+                                    previous settings are restored if it does not match), plus one
+                                    "@@X4JSON {...}" result line. Exit: 0 applied/already/whatif, 2 arrangement not
+                                    usable, 3 refused/not kept (previous settings back), 4 DSR not enabled, 5 busy.
+  -OutputsJson <file>               synthetic monitor list (tests); implies -WhatIf
 #>
 param(
     [switch]$WhatIf,
@@ -30,15 +43,22 @@ param(
     [switch]$Rekick,                 # dock monitors dark although Windows sends a signal (seen after hibernate): take them off and bring them back
     [string]$LeftDell = 'DELD05F',   # only used when both Dells hang on the dock: the one fed over DVI is the left one (the owner said so)
     [string]$SideMode = '',          # e.g. 1280x720: upper limit for BOTH side monitors, when the dock link is too slow for 2x 1920x1080
-    [int]$KeepSeconds = 20
+    [int]$KeepSeconds = 20,
+    [ValidateSet('', 'dsr', 'native')][string]$Sides = '',   # side monitors only: DSR mode matching the ultrawide, or back to native
+    [switch]$NoConfirm,              # with -Sides: no "keep?" dialog (launch manager); the result is read back instead
+    [switch]$Json,                   # with -Sides: one "@@X4JSON {...}" result line
+    [string]$OutputsJson = ''        # tests: synthetic monitor list instead of the live one (implies -WhatIf)
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $here 'lib\Common.ps1')   # Write-X4Json
 $stateDir = Join-Path $here 'state'
 if (-not (Test-Path $stateDir)) { New-Item -ItemType Directory -Force $stateDir | Out-Null }
 $stateFile = Join-Path $stateDir 'displays-previous.json'
 $logFile = Join-Path $stateDir 'fix-displays.log'
+if ($OutputsJson) { $WhatIf = [switch]$true; $logFile = $OutputsJson + '.log' }
 function Say($t) { $line = (Get-Date).ToString('HH:mm:ss') + '  ' + $t; Write-Host $line; Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 }
+if ($Sides -and ($Revert -or $Rekick -or $NoLaptop -or $UwSafe -or $SideMode)) { Say '-Sides changes only the side monitors; it cannot be combined with -Revert, -Rekick, -NoLaptop, -UwSafe or -SideMode.'; exit 1 }
 
 # One run at a time: the shortcut starts hidden, and a second click while the first run is still working made
 # two runs fight over the settings. A second start now simply leaves.
@@ -46,7 +66,13 @@ $script:busy = $null
 if (-not $WhatIf) {
     $script:mutex = New-Object System.Threading.Mutex($false, 'Local\x4cockpit3-fix-displays')
     $got = $false; try { $got = $script:mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-    if (-not $got) { Say 'another run is still working - leaving'; exit 0 }
+    if (-not $got) {
+        Say 'another run is still working - leaving'
+        if ($Sides) { if ($Json) { Write-X4Json ([ordered]@{ tool = 'fix-displays'; action = 'sides'; sides = $Sides; result = 'busy'; exit = 5; message = 'another fix-displays run is still working' }) }; exit 5 }
+        exit 0
+    }
+}
+if (-not $WhatIf -and -not $NoConfirm) {
     # immediate feedback, so it is visible that the click was taken
     Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
     $ps = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -55,7 +81,7 @@ if (-not $WhatIf) {
     $script:busy.Size = New-Object System.Drawing.Size(420, 110)
     $script:busy.Location = New-Object System.Drawing.Point(($ps.X + [int](($ps.Width - 420) / 2)), ($ps.Y + 60))
     $bl = New-Object System.Windows.Forms.Label; $bl.SetBounds(20, 20, 370, 40); $bl.Font = New-Object System.Drawing.Font('Segoe UI', 12)
-    $bl.Text = $(if ($Revert) { 'Elozo beallitas visszaallitasa...' } elseif ($Rekick) { 'Oldalso monitorok ujrainditasa...' } elseif ($NoLaptop) { 'Laptop kijelzo KI, monitorok beallitasa...' } else { 'Laptop kijelzo BE, monitorok beallitasa...' })
+    $bl.Text = $(if ($Sides -eq 'dsr') { 'Oldalso monitorok: DSR 2560x1440...' } elseif ($Sides) { 'Oldalso monitorok: 1920x1080...' } elseif ($Revert) { 'Elozo beallitas visszaallitasa...' } elseif ($Rekick) { 'Oldalso monitorok ujrainditasa...' } elseif ($NoLaptop) { 'Laptop kijelzo KI, monitorok beallitasa...' } else { 'Laptop kijelzo BE, monitorok beallitasa...' })
     $script:busy.Controls.Add($bl); $script:busy.Show(); [System.Windows.Forms.Application]::DoEvents()
 }
 function Close-Busy { if ($script:busy) { $script:busy.Close(); $script:busy.Dispose(); $script:busy = $null } }
@@ -172,7 +198,18 @@ public static class DispTopo {
 }
 '@
 
+function Get-Role([string]$Code, [string]$Via) {
+    # ultrawide and laptop panel are known by their EDID code; every other external monitor is a side monitor
+    # (the two Dell P2714H, or any spare monitor that takes the place of one)
+    if ($Code -eq 'AUS3438') { return 'ultrawide' } elseif ($Code -eq 'NCP004D' -or $Via -eq 'internal') { return 'laptop' } else { return 'dell' }
+}
 function Get-Outputs {
+    if ($OutputsJson) {
+        # tests: [{Dev, Code, Via, W, H, Hz, X, Y, Modes:[{W,H,Hz}]}]
+        return @((Get-Content -LiteralPath $OutputsJson -Raw | ConvertFrom-Json) | ForEach-Object {
+            [pscustomobject]@{ Dev = [string]$_.Dev; Code = [string]$_.Code; Role = (Get-Role $_.Code $_.Via); Via = [string]$_.Via; W = [int]$_.W; H = [int]$_.H; Hz = [int]$_.Hz; X = [int]$_.X; Y = [int]$_.Y
+                Modes = @($_.Modes | ForEach-Object { [pscustomobject]@{ W = [int]$_.W; H = [int]$_.H; Hz = [int]$_.Hz } }) } })
+    }
     $list = @()
     # how each connected monitor is attached: 5 = the laptop's own HDMI, 10 = DisplayPort external (the dock), 11 = internal
     $conn = @{}
@@ -185,10 +222,7 @@ function Get-Outputs {
         $cur = [DispFix]::Current($p[0]) -split '\|'
         if ($cur.Count -lt 5) { continue }
         $modes = @([DispFix]::Modes($p[0]) | ForEach-Object { $q = $_ -split '\|'; [pscustomobject]@{ W = [int]$q[0]; H = [int]$q[1]; Hz = [int]$q[2] } })
-        $role = 'other'
-        # ultrawide and laptop panel are known by their EDID code; every other external monitor is a side monitor
-        # (the two Dell P2714H, or any spare monitor that takes the place of one)
-        if ($p[1] -eq 'AUS3438') { $role = 'ultrawide' } elseif ($p[1] -eq 'NCP004D' -or $via -eq 'internal') { $role = 'laptop' } else { $role = 'dell' }
+        $role = Get-Role $p[1] $via
         $list += [pscustomobject]@{ Dev = $p[0]; Code = $p[1]; Role = $role; Via = $via; W = [int]$cur[0]; H = [int]$cur[1]; Hz = [int]$cur[2]; X = [int]$cur[3]; Y = [int]$cur[4]; Modes = $modes }
     }
     $list
@@ -248,7 +282,7 @@ if ($Rekick) {
         Say ("rekick: part of the desktop now: " + $outs.Count + ", bringing the dock monitors back")
     }
 }
-if ($needExtend) {
+if ($needExtend -and -not $Sides -and -not $OutputsJson) {
     if ($WhatIf) { $r = [DispTopo]::Enable((-not $NoLaptop), $true, $true) -split '\|', 2; Say ("WhatIf: $($r[1]) -> " + $(if ($r[0] -eq '0') { 'accepted' } else { "refused (code $($r[0]))" }) + ' (nothing is changed)') }
     else {
         $r = [DispTopo]::Enable((-not $NoLaptop), $true, $false) -split '\|', 2
@@ -320,6 +354,96 @@ function Restore-Previous {
     $det = ''
     if (-not $lapWasOn) { $l = $now | Where-Object { $_.Role -eq 'laptop' } | Select-Object -First 1; if ($l) { $det = $l.Dev } }
     [void](Apply-Set $set 'restore' $det)
+}
+function Confirm-Keep {
+    # The question is shown on EVERY screen that is part of the desktop right now (a switched-off laptop panel is
+    # not among them, so no window can land there); a click on any copy answers for all. Returns 'keep' or ''.
+    Close-Busy
+    Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
+    $script:answer = ''
+    $forms = @(); $labels = @()
+    foreach ($scr in [System.Windows.Forms.Screen]::AllScreens) {
+        $w = [Math]::Min(560, $scr.Bounds.Width - 20); $h = 220
+        $form = New-Object System.Windows.Forms.Form
+        $form.Text = 'Monitor settings'; $form.TopMost = $true; $form.StartPosition = 'Manual'; $form.ShowInTaskbar = $false; $form.ControlBox = $false
+        $form.Size = New-Object System.Drawing.Size($w, $h)
+        $form.Location = New-Object System.Drawing.Point(($scr.Bounds.X + [int](($scr.Bounds.Width - $w) / 2)), ($scr.Bounds.Y + [int](($scr.Bounds.Height - $h) / 2)))
+        $lbl = New-Object System.Windows.Forms.Label; $lbl.SetBounds(20, 20, ($w - 50), 70); $lbl.Font = New-Object System.Drawing.Font('Segoe UI', 12); $form.Controls.Add($lbl); $labels += $lbl
+        $bw = [int](($w - 90) / 2)
+        $keep = New-Object System.Windows.Forms.Button; $keep.Text = 'Megtartom'; $keep.SetBounds(30, 110, $bw, 50); $keep.Add_Click({ $script:answer = 'keep' }); $form.Controls.Add($keep)
+        $back = New-Object System.Windows.Forms.Button; $back.Text = 'Vissza az elozore'; $back.SetBounds((45 + $bw), 110, $bw, 50); $back.Add_Click({ $script:answer = 'back' }); $form.Controls.Add($back)
+        $form.Show(); $forms += $form
+    }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $script:answer -and $sw.Elapsed.TotalSeconds -lt $KeepSeconds) {
+        $secLeft = [int]($KeepSeconds - $sw.Elapsed.TotalSeconds)
+        foreach ($l in $labels) { $l.Text = "Jo a kep mindegyik monitoron?`nHa nem valaszolsz, $secLeft mp mulva visszaall az elozo beallitas." }
+        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100
+    }
+    foreach ($f in $forms) { $f.Close(); $f.Dispose() }
+    if ($script:answer -eq 'keep') { return 'keep' }
+    return ''
+}
+
+# ---------- -Sides: only the two side monitors (DSR mode matching the ultrawide, or back to native) ----------
+if ($Sides) {
+    function MonJ($o) { [ordered]@{ dev = $o.Dev; code = $o.Code; role = $o.Role; w = $o.W; h = $o.H; hz = $o.Hz; x = $o.X; y = $o.Y } }
+    $J = [ordered]@{ tool = 'fix-displays'; action = 'sides'; sides = $Sides; result = ''; exit = 0; whatIf = [bool]$WhatIf; synthetic = [bool]$OutputsJson
+        available = $false; target = ''; before = @($outs | ForEach-Object { MonJ $_ }); planned = @(); rect = $null; message = '' }
+    function Sides-Done([int]$Code, [string]$Result, [string]$Msg = '') {
+        $J.exit = $Code; $J.result = $Result
+        if ($Msg) { $J.message = $Msg; Say $Msg }
+        Close-Busy
+        if ($Json) { Write-X4Json $J }
+        exit $Code
+    }
+    if (-not $uw) { Sides-Done 2 'refused-layout' 'Sides: the ultrawide (AUS3438) is not part of the desktop - nothing changed.' }
+    if (-not $left -or -not $right) { Sides-Done 2 'refused-layout' ('Sides: needs one side monitor left and one right of the ultrawide; found ' + $dells.Count + ' - nothing changed.') }
+    # DSR target: the side monitor's 1920x1080 scaled to the ultrawide's height (1440 -> 2560x1440), so a side pixel
+    # has (nearly) the same physical size as an ultrawide pixel. Native: 1920x1080, vertically centred.
+    if ($Sides -eq 'dsr') {
+        $th = $uw.H; $tw = [int][Math]::Round(1920 * $th / 1080.0); $ty = 0
+        if ($th -le 1080) { Sides-Done 2 'refused-layout' "Sides dsr: the ultrawide runs at $($uw.W)x$($uw.H), not taller than the side monitors - DSR would not help; nothing changed." }
+    } else { $tw = 1920; $th = 1080; $ty = [int](($uw.H - 1080) / 2) }
+    $J.target = "${tw}x${th}"
+    $hz = @{}; $miss = @()
+    foreach ($o in $left, $right) { $f = Best-Hz $o $tw $th @(60); if ($f) { $hz[$o.Dev] = $f } else { $miss += (($o.Dev -replace '\\\\\.\\', '') + " ($($o.Code))") } }
+    $J.available = ($miss.Count -eq 0)
+    if ($miss.Count) {
+        if ($Sides -eq 'dsr') { Sides-Done 4 'dsr-unavailable' ("DSR is not enabled: the driver does not offer ${tw}x${th} for " + ($miss -join ', ') + '. Enable it in the NVIDIA Control Panel (Manage 3D settings > DSR - Factors: 1.78x DL) - nothing changed.') }
+        Sides-Done 3 'mode-unavailable' ("the driver does not offer ${tw}x${th} for " + ($miss -join ', ') + ' - nothing changed.')
+    }
+    $set = @([pscustomobject]@{ Dev = $uw.Dev; Code = $uw.Code; W = $uw.W; H = $uw.H; Hz = $uw.Hz; X = 0; Y = 0; Primary = $true })
+    $set += [pscustomobject]@{ Dev = $left.Dev; Code = $left.Code; W = $tw; H = $th; Hz = $hz[$left.Dev]; X = -$tw; Y = $ty; Primary = $false }
+    $set += [pscustomobject]@{ Dev = $right.Dev; Code = $right.Code; W = $tw; H = $th; Hz = $hz[$right.Dev]; X = $uw.W; Y = $ty; Primary = $false }
+    if ($lap) { $set += [pscustomobject]@{ Dev = $lap.Dev; Code = $lap.Code; W = $lap.W; H = $lap.H; Hz = $lap.Hz; X = -$tw - $lap.W; Y = $lap.Y; Primary = $false } }   # stays left of the left side monitor
+    $J.planned = @($set | ForEach-Object { [ordered]@{ dev = $_.Dev; code = $_.Code; w = $_.W; h = $_.H; hz = $_.Hz; x = $_.X; y = $_.Y; primary = [bool]$_.Primary } })
+    $J.rect = [ordered]@{ x = -$tw; y = 0; w = $tw + $uw.W + $tw; h = $uw.H }
+    Say ("Sides ${Sides}: left " + ($left.Dev -replace '\\\\\.\\', '') + ", right " + ($right.Dev -replace '\\\\\.\\', '') + " -> ${tw}x${th} at x=-$tw / x=$($uw.W), y=$ty; cockpit rectangle -$tw,0,$($tw + $uw.W + $tw),$($uw.H)")
+    $already = $true
+    foreach ($s in $set) { $o = $outs | Where-Object { $_.Dev -eq $s.Dev } | Select-Object -First 1; if (-not $o -or $o.W -ne $s.W -or $o.H -ne $s.H -or $o.X -ne $s.X -or $o.Y -ne $s.Y) { $already = $false } }
+    if ($already) { Sides-Done 0 'already' "Sides ${Sides}: already set - nothing to change." }
+    if ($WhatIf) {
+        Say 'WhatIf - would set (nothing is changed):'
+        foreach ($s in $set) {
+            $t = 'skipped (synthetic)'; if (-not $OutputsJson) { $c = [DispFix]::Stage($s.Dev, $s.W, $s.H, $s.Hz, $s.X, $s.Y, $false, $true); $t = $(if ($c -eq 0) { 'accepted' } else { "refused ($c)" }) }
+            Say ('   {0,-13} {1,-9} {2}x{3}@{4} at {5},{6}{7}   driver test: {8}' -f ($s.Dev -replace '\\\\\.\\', ''), $s.Code, $s.W, $s.H, $s.Hz, $s.X, $s.Y, $(if ($s.Primary) { '  MAIN' } else { '' }), $t)
+        }
+        Sides-Done 0 'whatif'
+    }
+    $prev = $prev0
+    $prev | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
+    if (-not (Apply-Set $set "sides $Sides")) { Say 'The driver refused the side-monitor modes; restoring the previous settings.'; Restore-Previous; Sides-Done 3 'driver-refused' 'the driver refused the side-monitor modes - previous settings restored' }
+    Start-Sleep -Seconds 3
+    $now = @(Get-Outputs)
+    Say 'after applying:'; foreach ($o in $now) { Say ('   ' + (Describe $o)) }
+    $bad = @($set | Where-Object { $s = $_; $o = $now | Where-Object { $_.Dev -eq $s.Dev } | Select-Object -First 1; -not $o -or $o.W -ne $s.W -or $o.H -ne $s.H -or $o.X -ne $s.X -or $o.Y -ne $s.Y })
+    if ($bad.Count) { Say ('not as requested: ' + (($bad | ForEach-Object { $_.Dev -replace '\\\\\.\\', '' }) -join ', ') + ' - restoring the previous settings'); Restore-Previous; Sides-Done 3 'verify-failed' 'the monitors did not end up as requested - previous settings restored' }
+    if (-not $NoConfirm) {
+        if ((Confirm-Keep) -ne 'keep') { Say 'not confirmed - going back to the previous settings'; Restore-Previous; Sides-Done 3 'not-confirmed' 'not confirmed - previous settings restored' }
+        Say 'kept.'
+    }
+    Sides-Done 0 'applied' "Sides ${Sides}: applied."
 }
 $cap = $null
 if ($SideMode -match '^(\d+)x(\d+)$') { $cap = @([int]$Matches[1], [int]$Matches[2]) }
@@ -418,29 +542,4 @@ Say 'after applying:'; foreach ($o in @(Get-Outputs)) { Say ('   ' + (Describe $
 if (-not $ok) { Say 'The driver refused every combination; restoring the previous settings.'; Restore-Previous; exit 3 }
 
 # ---------- 5. keep or go back ----------
-Close-Busy
-Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
-# The question is shown on EVERY screen that is part of the desktop right now (a switched-off laptop panel is
-# not among them, so no window can land there); a click on any copy answers for all.
-$script:answer = ''
-$forms = @(); $labels = @()
-foreach ($scr in [System.Windows.Forms.Screen]::AllScreens) {
-    $w = [Math]::Min(560, $scr.Bounds.Width - 20); $h = 220
-    $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'Monitor settings'; $form.TopMost = $true; $form.StartPosition = 'Manual'; $form.ShowInTaskbar = $false; $form.ControlBox = $false
-    $form.Size = New-Object System.Drawing.Size($w, $h)
-    $form.Location = New-Object System.Drawing.Point(($scr.Bounds.X + [int](($scr.Bounds.Width - $w) / 2)), ($scr.Bounds.Y + [int](($scr.Bounds.Height - $h) / 2)))
-    $lbl = New-Object System.Windows.Forms.Label; $lbl.SetBounds(20, 20, ($w - 50), 70); $lbl.Font = New-Object System.Drawing.Font('Segoe UI', 12); $form.Controls.Add($lbl); $labels += $lbl
-    $bw = [int](($w - 90) / 2)
-    $keep = New-Object System.Windows.Forms.Button; $keep.Text = 'Megtartom'; $keep.SetBounds(30, 110, $bw, 50); $keep.Add_Click({ $script:answer = 'keep' }); $form.Controls.Add($keep)
-    $back = New-Object System.Windows.Forms.Button; $back.Text = 'Vissza az elozore'; $back.SetBounds((45 + $bw), 110, $bw, 50); $back.Add_Click({ $script:answer = 'back' }); $form.Controls.Add($back)
-    $form.Show(); $forms += $form
-}
-$sw = [Diagnostics.Stopwatch]::StartNew()
-while (-not $script:answer -and $sw.Elapsed.TotalSeconds -lt $KeepSeconds) {
-    $secLeft = [int]($KeepSeconds - $sw.Elapsed.TotalSeconds)
-    foreach ($l in $labels) { $l.Text = "Jo a kep mindegyik monitoron?`nHa nem valaszolsz, $secLeft mp mulva visszaall az elozo beallitas." }
-    [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100
-}
-foreach ($f in $forms) { $f.Close(); $f.Dispose() }
-if ($script:answer -eq 'keep') { Say 'kept.' } else { Say 'not confirmed - going back to the previous settings'; Restore-Previous }
+if ((Confirm-Keep) -eq 'keep') { Say 'kept.' } else { Say 'not confirmed - going back to the previous settings'; Restore-Previous }

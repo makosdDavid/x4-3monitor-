@@ -226,6 +226,37 @@ function Get-SimulatedTarget($Mons, $Settings) {
   return $out
 }
 
+# ------------------------------------------------------------------ cockpit config values that follow the layout
+function Get-MenuWidthScale([int]$WindowW, [int]$CentreW) {
+  # Menus are centred and window width x scale wide (widget_fullscreen.lua 8675-8682): the largest 2-decimal value
+  # that keeps them on the centre monitor, inside the game's range 0.10..1.00. 7280 -> 0.47, 8560 -> 0.40.
+  if ($WindowW -le 0 -or $CentreW -le 0) { throw 'menuwidthscale: window and centre monitor width needed' }
+  $s = [Math]::Floor(100.0 * $CentreW / $WindowW + 1e-9) / 100.0
+  $s = [Math]::Min(1.0, [Math]::Max(0.1, $s))
+  return (Fmt '{0:0.##}' $s)   # 0.47, 0.4 (no trailing zero, the form a %g printer writes back)
+}
+
+function Resolve-CockpitValues($Values, $Rect, [int]$CentreW) {
+  # Returns a copy of the cockpit values with every 'auto' replaced: res_width / res_height = the cockpit window,
+  # menuwidthscale = Get-MenuWidthScale. $Rect = $null is allowed only when no value is 'auto'.
+  $out = [ordered]@{}
+  foreach ($k in $Values.Keys) {
+    $v = [string]$Values[$k]
+    if ($v -eq 'auto') {
+      if (-not $Rect) { throw "cockpit.$k is 'auto' but the cockpit window is not known" }
+      switch ($k) {
+        'res_width' { $v = [string]$Rect.W }
+        'res_height' { $v = [string]$Rect.H }
+        'menuwidthscale' { $v = Get-MenuWidthScale $Rect.W $CentreW }
+      }
+    }
+    $out[$k] = $v
+  }
+  return $out
+}
+
+function Test-CockpitAuto($Values) { return [bool](@($Values.Keys | Where-Object { [string]$Values[$_] -eq 'auto' }).Count) }
+
 # ------------------------------------------------------------------ projection maths
 # Assumption (not verified in-game): fov setting x 90 = horizontal degrees at the base aspect (16:9), and the
 # vertical angle is kept for wider windows (Hor+). Evidence: gameoptions.lua (fov x 90, slider 60..120) and the

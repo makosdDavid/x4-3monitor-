@@ -24,6 +24,13 @@ function Write-X4Json($Object) {
   Write-Host ('@@X4JSON ' + $j)
 }
 
+function Test-SameValue([string]$A, [string]$B) {
+  # config.xml value vs cockpit value: numbers compare by value (the game may write 0.4 for 0.40), the rest as text.
+  $x = 0.0; $y = 0.0
+  if ([double]::TryParse($A, [Globalization.NumberStyles]::Float, $script:Inv, [ref]$x) -and [double]::TryParse($B, [Globalization.NumberStyles]::Float, $script:Inv, [ref]$y)) { return ([Math]::Abs($x - $y) -lt 1e-6) }
+  return ($A -eq $B)
+}
+
 # Keys the config switcher is allowed to write. Anything else in "cockpit" is rejected.
 $script:AllowedCockpitKeys = @('fullscreen', 'borderless', 'res_width', 'res_height', 'fov', 'menuwidthscale', 'confinemouse')
 
@@ -42,10 +49,10 @@ function Get-DefaultSettings {
     cockpit              = [ordered]@{
       fullscreen     = 'false'
       borderless     = 'false'
-      res_width      = '7280'
-      res_height     = '1440'
+      res_width      = 'auto'   # 'auto' = the cockpit window from the live monitor arrangement (7280 / 8560 with DSR sides)
+      res_height     = 'auto'
       fov            = '0.6667'
-      menuwidthscale = '0.47'
+      menuwidthscale = 'auto'   # 'auto' = largest 2-decimal value that keeps menus on the centre monitor (0.47 / 0.40)
       confinemouse   = 'true'
     }
   }
@@ -98,16 +105,18 @@ function Test-CockpitValues($values) {
     $v = [string]$values[$k]
     switch ($k) {
       { $_ -in 'fullscreen', 'borderless', 'confinemouse' } { if ($v -notin 'true', 'false') { throw "settings: cockpit.$k must be 'true' or 'false' (got '$v')" } }
-      { $_ -in 'res_width', 'res_height' } { if ($v -notmatch '^\d{3,5}$') { throw "settings: cockpit.$k must be an integer (got '$v')" } }
+      { $_ -in 'res_width', 'res_height' } { if ($v -ne 'auto' -and $v -notmatch '^\d{3,5}$') { throw "settings: cockpit.$k must be an integer or 'auto' (got '$v')" } }
       'fov' {
         if ($v -notmatch '^\d+(\.\d+)?$') { throw "settings: cockpit.fov must be a number like 0.6667 (got '$v')" }
         $d = [double]$v
         if ($d -le 0.2 -or $d -gt 1.3334) { throw "settings: cockpit.fov $v is outside 0.2..1.3333 (degrees = fov x 90)" }
       }
       'menuwidthscale' {
-        if ($v -notmatch '^\d+(\.\d+)?$') { throw "settings: cockpit.menuwidthscale must be a number (got '$v')" }
-        $d = [double]$v
-        if ($d -lt 0.1 -or $d -gt 1.0) { throw "settings: cockpit.menuwidthscale $v is outside 0.10..1.00 (the game's own range)" }
+        if ($v -ne 'auto') {
+          if ($v -notmatch '^\d+(\.\d+)?$') { throw "settings: cockpit.menuwidthscale must be a number or 'auto' (got '$v')" }
+          $d = [double]$v
+          if ($d -lt 0.1 -or $d -gt 1.0) { throw "settings: cockpit.menuwidthscale $v is outside 0.10..1.00 (the game's own range)" }
+        }
       }
     }
   }

@@ -18,10 +18,13 @@ A nyelv angol, ha a Windows angol; a jobb felső **Magyar** gombbal (vagy a Beá
 
 ## Mit csinál a két mód
 
-**Pilótafülke:** megnézi, jó-e a monitor-elrendezés, beírja a pilótafülke-értékeket a `config.xml`-be (előtte mentést
+**Pilótafülke:** először a két oldalsó monitort DSR 2560×1440-re állítja (x=−2560 és x=3440, y=0), hogy egy
+Dell-pixel ugyanakkora legyen, mint egy ultrawide-pixel – csak ha a driver mindkettőn kínálja, különben natívan
+maradnak, és ezt kiírja. Ezután megnézi, jó-e a monitor-elrendezés, beírja a pilótafülke-értékeket a `config.xml`-be (előtte mentést
 készít), elindítja a játékot az ablak-hookkal, és kiírja: **AKTÍV** a hook, vagy ha nem, miért nem.
 
-**Egy monitor + műszerfal:** visszaállítja a normál `config.xml`-értékeket, elindítja a játékot normálisan, és
+**Egy monitor + műszerfal:** visszaállítja a normál `config.xml`-értékeket, a két Dellt vissza 1920×1080-ra
+(y=180), elindítja a játékot normálisan, és
 gondoskodik a műszerfalról: ha fut a Companion figyelő, ő nyitja meg; ha nem, a kezelő indítja el a szervert és
 nyitja meg az ablakot – soha nem kettőt.
 
@@ -34,7 +37,8 @@ A játék a kezelőtől függetlenül indul: ha a kezelőt bezárod, a játék t
 - **Monitorok ellenőrzése** – kiírja, mit lát a gép (pl. `DELL P2714H | VG34VQL3A | DELL P2714H – rendben`).
 - **Naplómappa megnyitása** – a kezelő naplója (`logs\x4switch.log`).
 - **Beállítások** – játék útvonala, indítási paraméterek (pl. `-debug all -logfile debug.log`), pilótafülke-téglalap
-  felülbírálása (üresen hagyva az élő elrendezésből számol), nyelv, bezárás indítás után.
+  felülbírálása (üresen hagyva az élő elrendezésből számol), nyelv, bezárás indítás után, és **Pilótafülke:
+  oldalsó monitorok illő DSR módban** (be = DSR 2560×1440, ki = natív 1920×1080; `sideScaling` a `settings.json`-ban).
 
 Lent a **Részletek** dobozban látod, mit csinált lépésről lépésre.
 

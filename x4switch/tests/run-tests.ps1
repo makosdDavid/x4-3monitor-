@@ -293,6 +293,59 @@ exit 3'
   $r = X @('--mode', 'single', '--dry-run', '--json')
   Assert ($r.Code -eq 0 -and $r.J.result -eq 'whatif' -and $r.Out -match 'Would start: "?' + [regex]::Escape($fakeExe) -and -not (GamePids)) 'D6 single --dry-run: the exact game command, nothing started' $r.Out
 
+  # ================================================================== X: side monitors (the kit's fix-displays.ps1 -Sides, as a contract STUB)
+  # The real fix-displays.ps1 changes the real display settings, so it is never copied into the fake tree: a stub
+  # records the arguments it got and answers with the result named in sides-result.txt.
+  Write-Host '== X: side monitors (fix-displays -Sides stub)'
+  Kill-Windows; Kill-Servers
+  $sidesLog = Join-Path $run 'sides.txt'; $sidesResult = Join-Path $run 'sides-result.txt'; $stubFd = Join-Path $kc 'fix-displays.ps1'
+  Set-Content -LiteralPath $stubFd -Encoding ASCII -Value @"
+param([string]`$Sides, [switch]`$NoConfirm, [switch]`$Json, [switch]`$WhatIf)
+Add-Content -LiteralPath '$sidesLog' -Value ("`$Sides|`$NoConfirm|`$Json|`$WhatIf")
+`$res = 'applied'; if (Test-Path -LiteralPath '$sidesResult') { `$res = (Get-Content -LiteralPath '$sidesResult' -Raw).Trim() }
+if (`$WhatIf -and `$res -eq 'applied') { `$res = 'whatif' }
+`$tg = '2560x1440'; if (`$Sides -eq 'native') { `$tg = '1920x1080' }
+`$code = 0; if (`$res -eq 'dsr-unavailable') { `$code = 4 } elseif (`$res -eq 'driver-refused') { `$code = 3 }
+Write-Host "stub fix-displays: `$Sides -> `$res"
+Write-Host ('@@X4JSON {"tool":"fix-displays","action":"sides","sides":"' + `$Sides + '","result":"' + `$res + '","exit":' + `$code + ',"target":"' + `$tg + '","message":"stub"}')
+exit `$code
+"@
+  function LastSides { if (Test-Path -LiteralPath $sidesLog) { @(Get-Content -LiteralPath $sidesLog | Where-Object { $_ })[-1] } else { '' } }
+  function Before([string]$t, [string]$a, [string]$b) { $i = $t.IndexOf($a); $k = $t.IndexOf($b); return ($i -ge 0 -and $k -ge 0 -and $i -lt $k) }
+  Set-Mgr
+  $r = X @('--mode', 'cockpit', '--no-start', '--json')
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'switched' -and (LastSides) -eq 'dsr|True|True|False' -and $r.Out -match 'Side monitors switched to 2560x1440' -and (Before $r.Out 'stub fix-displays: dsr' 'Checking the monitor arrangement')) 'X1 cockpit (default sideScaling dsr): fix-displays -Sides dsr -NoConfirm -Json BEFORE the arrangement check, then cockpit-on' $r.Out
+  $r = X @('--status', '--json')
+  Assert ($r.J.sideScaling -eq 'dsr') 'X1 status -json: sideScaling dsr by default' $r.Out
+  Set-Content -LiteralPath $sidesResult -Value 'dsr-unavailable' -Encoding ASCII
+  $r = X @('--mode', 'cockpit', '--no-start', '--json')
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'switched' -and $r.Out -match 'DSR is not offered on both side monitors' -and (Test-Path -LiteralPath $kitState)) 'X2 DSR not available: said so, cockpit continues with the native sides' $r.Out
+  Set-Content -LiteralPath $sidesResult -Value 'driver-refused' -Encoding ASCII
+  $r = X @('--mode', 'cockpit', '--no-start', '--json')
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'switched' -and $r.Out -match 'Side monitors not changed: driver-refused \(stub\)') 'X3 side-monitor change refused: warning, the arrangement check decides (still OK here)' $r.Out
+  Remove-Item -LiteralPath $sidesResult
+  $r = X @('--mode', 'cockpit', '--dry-run', '--json')
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'whatif' -and (LastSides) -eq 'dsr|True|True|True' -and $r.Out -match 'Side monitors would be set to 2560x1440') 'X4 cockpit --dry-run: fix-displays gets -WhatIf too' $r.Out
+  $n0 = Lines $sidesLog
+  $r = X @('--mode', 'single', '--no-start', '--json')
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'switched' -and (LastSides) -eq 'native|True|True|False' -and (Lines $sidesLog) -eq $n0 + 1 -and (Before $r.Out 'Normal values are back' 'stub fix-displays: native') -and $r.Out -match 'Side monitors switched to 1920x1080') 'X5 single: cockpit-off first, then fix-displays -Sides native' $r.Out
+  Set-Mgr @{ sideScaling = 'native' }
+  $r = X @('--mode', 'cockpit', '--no-start', '--json'); $s1 = X @('--status', '--json')
+  Assert ($r.Code -eq 0 -and (LastSides) -eq 'native|True|True|False' -and $s1.J.sideScaling -eq 'native') 'X6 sideScaling native: the cockpit keeps / puts the side monitors in their native mode' $r.Out
+  Set-Mgr @{ rect = '-1920,0,7280,1440' }
+  $n0 = Lines $sidesLog
+  $r = X @('--mode', 'cockpit', '--dry-run', '--json')
+  Assert ($r.Code -eq 0 -and (Lines $sidesLog) -eq $n0 -and $r.Out -match '--rect -1920,0,7280,1440') 'X7 rectangle override: side monitors left alone, the rectangle (starting with -) reaches the launcher' $r.Out
+  $topoDsr = Join-Path $run 'topo-dsr.json'
+  @((M 'DISPLAY2' 'DELD05F' 'DELL P2714H' -2560 0 2560 1440 $false), (M 'DISPLAY1' 'AUS3438' 'VG34VQL3A' 0 0 3440 1440 $true), (M 'DISPLAY3' 'DELD05E' 'DELL P2714H' 3440 0 2560 1440 $false)) | ConvertTo-Json | Set-Content -LiteralPath $topoDsr -Encoding UTF8
+  Set-Mgr @{ monitorsJson = $topoDsr }
+  $r = X @('--mode', 'cockpit', '--dry-run', '--json')
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'whatif' -and $r.Out -match '--rect -2560,0,8560,1440' -and $r.Out -match '<res_width>8560</res_width>' -and $r.Out -match '<menuwidthscale>0\.4</menuwidthscale>') 'X8 DSR side monitors (2560x1440): rect -2560,0,8560,1440, config 8560 / menuwidthscale 0.4 (dry run)' $r.Out
+  $r = X @('--mode', 'single', '--no-start', '--json')
+  Assert ($r.Code -eq 0 -and (Hash $cfg) -eq $cfgOrig) 'X9 back to single: config byte-identical to the original' $r.Out
+  Remove-Item -LiteralPath $stubFd
+  Set-Mgr
+
   # ================================================================== J: detached starts survive the manager (kill-on-close job)
   Write-Host '== J: detached starts survive the manager'
   Kill-Windows; Kill-Servers
@@ -334,6 +387,7 @@ exit 3'
   $missing = @($want | Where-Object { $st -notmatch $_ })
   Assert ($missing.Count -eq 0) 'G1 every main control text present in English and Hungarian' ($missing -join ', ')
   Assert ($st -match 'class=Edit .*text=' -and ($st -match 'Mentés' -or $st -match 'text=Save') -and ($st -match 'Tallózás' -or $st -match 'Browse')) 'G1 settings window: fields and buttons created' $st
+  Assert ($st -match 'side monitors in matching DSR mode' -or $st -match 'oldalsó monitorok illő DSR módban') 'G1 settings window: the side-monitor DSR toggle is there' $st
   Assert ($st -match 'right arrow on the cockpit card -> selected single') 'G2 keyboard: right arrow on the cockpit card selects the single card' $st
   $ms = Get-Content -LiteralPath $mgrSettings -Raw | ConvertFrom-Json
   Assert ($ms.lastMode -eq 'single' -and $ms._comment -eq 'test settings (must survive a save)' -and $ms.monitorsJson -eq $topoOk) 'G3 last choice remembered in settings.json; unknown and advanced keys kept' (Get-Content -LiteralPath $mgrSettings -Raw)

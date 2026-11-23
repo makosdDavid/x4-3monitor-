@@ -21,6 +21,7 @@
   .\cockpit-launch.ps1 -GameArgs "-debug all -logfile debug.log"
   .\cockpit-launch.ps1 -WhatIf
   .\cockpit-launch.ps1 -Rect "-1920,0,7280,1440" -GameArgs "-debug all -logfile debug.log"
+  (side monitors in DSR 2560x1440, see fix-displays.ps1 -Sides dsr: the live layout gives -2560,0,8560,1440)
 #>
 [CmdletBinding()]
 param(
@@ -79,6 +80,10 @@ try {
     }
     $R = [pscustomobject]@{ X = [int]$v[0]; Y = [int]$v[1]; W = [int]$v[2]; H = [int]$v[3] }
     $J.rectSource = 'rect'; Write-Host (Fmt 'rect   : ({0},{1}) {2}x{3} (from -Rect, monitor arrangement not checked)' $R.X $R.Y $R.W $R.H)
+    $centreW = 0
+    if (Test-CockpitAuto $settings.cockpit) {   # menuwidthscale 'auto' needs the centre monitor's width (read-only)
+      try { if ($MonitorsJson) { $mons = @(Read-MonitorsJson $MonitorsJson) } else { $mons = @(Get-LiveMonitors) }; $cm = Resolve-CentreMonitor $mons $settings; if ($cm) { $centreW = $cm.W } } catch { }
+    }
   } else {
     if ($MonitorsJson) { $mons = @(Read-MonitorsJson $MonitorsJson); Write-Host "(synthetic monitor topology from $MonitorsJson)" }
     else { $mons = @(Get-LiveMonitors) }
@@ -93,7 +98,7 @@ try {
       Write-Host "REFUSED: the Windows monitor arrangement does not match 'triple' (see the ! lines). Fix it in Windows display settings, or add -Force / -Rect ""x,y,w,h""."
       Done 2 'refused-layout'
     }
-    $R = $plan.Rect
+    $R = $plan.Rect; $centreW = 0; if ($plan.Centre) { $centreW = $plan.Centre.W }
     $J.rectSource = $(if ($plan.Ok) { 'layout' } else { 'forced' }); $how = 'triple preset, arrangement OK'; if (-not $plan.Ok) { $how = 'triple preset, arrangement does NOT match - forced' }
     Write-Host (Fmt 'rect   : ({0},{1}) {2}x{3} ({4})' $R.X $R.Y $R.W $R.H $how)
   }; $J.rect = [ordered]@{ x = $R.X; y = $R.Y; w = $R.W; h = $R.H }
@@ -102,11 +107,18 @@ try {
   $cfgPath = Resolve-ConfigPath $settings
   $statePath = Join-Path $settings.stateDir 'cockpit-state.json'
   $cfg = Read-ConfigFile $cfgPath
-  $off = @()
+  # 'auto' values follow the cockpit window (res = its size, menuwidthscale = what keeps menus on the centre
+  # monitor): for them "cockpit mode ON" means a number is set; a number that does not fit THIS window is a warning.
+  $values = $null; try { $values = Resolve-CockpitValues $settings.cockpit $R $centreW } catch { }
+  $off = @(); $autoWarn = @(); $now = @{}
   foreach ($k in $settings.cockpit.Keys) {
     $e = @(Find-ConfigElement $cfg.Text $k)
     $cur = '(absent)'; if ($e.Count -ge 1) { $cur = $e[0].Value }
-    if ($cur -ne [string]$settings.cockpit[$k]) { $off += "$k is $cur, cockpit value $($settings.cockpit[$k])" }
+    $now[$k] = $cur
+    if ([string]$settings.cockpit[$k] -eq 'auto') {
+      if ($cur -notmatch '^\d+(\.\d+)?$') { $off += "$k is $cur, cockpit value: a number that follows the window" }
+      elseif ($values -and $k -ne 'res_width' -and $k -ne 'res_height' -and -not (Test-SameValue $cur ([string]$values[$k]))) { $autoWarn += "$k is $cur, this window needs $($values[$k])" }
+    } elseif (-not (Test-SameValue $cur ([string]$settings.cockpit[$k]))) { $off += "$k is $cur, cockpit value $($settings.cockpit[$k])" }
   }
   Write-Host "config : $cfgPath"
   if (-not (Test-Path -LiteralPath $statePath) -or $off.Count -gt 0) {
@@ -116,10 +128,12 @@ try {
     $J.problems = @($off); Done 2 'refused-mode'
   }
   Write-Host 'mode   : cockpit ON (all cockpit values in config.xml)'
-  $rw = [string]$settings.cockpit['res_width']; $rh = [string]$settings.cockpit['res_height']
+  $rw = [string]$now['res_width']; $rh = [string]$now['res_height']
   if ($rw -and $rh -and ($rw -ne "$($R.W)" -or $rh -ne "$($R.H)")) {
-    Write-Host "   ! warning: config res ${rw}x${rh} differs from the window $($R.W)x$($R.H) - the game may render at the config size and scale."
+    $hint = ''; if ([string]$settings.cockpit['res_width'] -eq 'auto') { $hint = ' Run cockpit-on.cmd again (game closed) with this arrangement to update it.' }
+    Write-Host "   ! warning: config res ${rw}x${rh} differs from the window $($R.W)x$($R.H) - the game may render at the config size and scale.$hint"
   }
+  foreach ($x in $autoWarn) { Write-Host "   ! warning: $x (cockpit-on.cmd with this arrangement updates it)" }
 
   # ---------------------------------------------------------------- game must not run yet
   $game = @(Get-GameProcesses $exe)

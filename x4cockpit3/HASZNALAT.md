@@ -45,6 +45,9 @@ Mindegyik így indul (PowerShell-ablakból, a fenti mappában):
 | `fix-displays.ps1 -Revert` | Vissza az utolsó beállítás előtti állapotra. | igen |
 | `fix-displays.ps1 -Swap` | Felcseréli a bal és a jobb Dellt. | igen |
 | `fix-displays.ps1 -SideMode 1280x720` | A két Dell legfeljebb ekkora felbontást kap (ha a dokkoló nem bír többet). | igen |
+| `fix-displays.cmd -Sides dsr` | Csak a két Dell: DSR 2560×1440@60, x=−2560 és x=3440, y=0 – így egy Dell-pixel ugyanakkora, mint egy ultrawide-pixel (pilótafülke: −2560,0,8560,1440). Ha a driver nem kínál 2560×1440-et mindkét Dellen: „DSR is not enabled”, nem változtat. Ugyanúgy rákérdez: „Megtartom?” | igen |
+| `fix-displays.cmd -Sides native` | Csak a két Dell: vissza 1920×1080@60, x=−1920 és x=3440, y=180. | igen |
+| `fix-displays.cmd -Sides dsr -WhatIf` | Megmutatja, mit állítana be (a driver próbájával). | nem |
 | `dsc-test.ps1` | Kiírja a DSC-kapcsoló állását. | nem |
 | `dsc-test.ps1 -On` / `-Off` | DSC engedélyezése / gyári tiltás vissza. Admin jog + újraindítás kell, előtte mentést készít. | igen |
 | `dock-replug.ps1` | Ugyanaz, mint a „Dokkolo ujradugasa” ikon. | igen |
@@ -53,7 +56,7 @@ Mindegyik így indul (PowerShell-ablakból, a fenti mappában):
 | `diag\watch-displays.ps1` | Háttérben naplóz minden monitor- és USB-változást, és azt is, ha egy monitor sötét. | nem |
 | `diag\watch-displays.ps1 -Stop` | Leállítja a naplózót. | nem |
 | `diag\linkstate.ps1` | Pillanatkép: melyik monitor min lóg, milyen jelet kap. | nem |
-| `cockpit-on.cmd` / `cockpit-off.cmd` | A játék beállításait pilótafülke módra / vissza normálra írja (mentéssel). Az X4Switch ezt magától intézi. | a játék `config.xml`-jét |
+| `cockpit-on.cmd` / `cockpit-off.cmd` | A játék beállításait pilótafülke módra / vissza normálra írja (mentéssel). A felbontás és a menüszélesség az aktuális elrendezést követi (`auto`): natív Dellekkel 7280×1440 / 0.47, DSR-es Dellekkel 8560×1440 / 0.4. Az X4Switch ezt magától intézi. | a játék `config.xml`-jét |
 | `cockpit-launch.cmd` | A játékot a háromképernyős ablakkal indítja. Az X4Switch ezt magától intézi. | nem |
 
 A `x4cockpit3.cmd` és a `probe-dell.ps1` régi kísérlet, nem kell hozzájuk nyúlni.

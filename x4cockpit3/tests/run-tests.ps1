@@ -154,6 +154,30 @@ try {
   $j = $null; if ($jl) { $j = $jl.Substring(9) | ConvertFrom-Json }
   Assert ($j -and $j.triple.ok -and $j.triple.rect.w -eq 7280 -and @($j.monitors | Where-Object { $_.role -eq 'left' }).Count -eq 1 -and @($j.monitors | Where-Object { $_.role -eq 'right' }).Count -eq 1) 'A31 x4cockpit3.ps1 -Json: one machine-readable line (triple ok, rect, roles)' $r.Out
 
+  # DSR side monitors (fix-displays.ps1 -Sides dsr): both Dells 2560x1440 at y=0 next to the 3440x1440 ultrawide
+  function DellD([string]$dev, [int]$x, [int]$y) { return (M $dev 'DELD05F' 'DELL P2714H' $x $y 2560 1440 $false 598 336 60) }
+  $dsr = @((DellD 'DISPLAY3' -2560 0), (UW), (DellD 'DISPLAY1' 3440 0))
+  $p = Get-CockpitPlan -Mons $dsr -Preset 'triple' -Settings $S
+  Assert ($p.Ok -and (RectIs $p.Rect -2560 0 8560 1440) -and $p.Left.Device -eq '\\.\DISPLAY3' -and $p.Right.Device -eq '\\.\DISPLAY1' -and (@($p.Notes | Where-Object { $_ -match 'position OK \(y=0, centred = 0\)' })).Count -eq 2) 'A32 DSR sides 2560x1440 at y=0: triple OK, rect (-2560,0) 8560x1440, both positions OK' (($p.Problems + $p.Notes) -join ' | ')
+  $an = (Get-CockpitAnalysis -Plan $p -Mons $dsr -FovSetting 0.6667 -BaseAspect 1.7778) -join "`n"
+  Assert ($an -match 'image scale vs centre 1\.008x' -and $an -match 'rendered but not visible: 0\.00 MP \(0%\)') 'A33 DSR sides: image scale 1.008x (matches the ultrawide), nothing rendered off-screen' $an
+  $p = Get-CockpitPlan -Mons @((Anon 'DISPLAY2' -2560 0 2560 1440 $false), (Anon 'DISPLAY1' 0 0 3440 1440 $true), (Anon 'DISPLAY3' 3440 0 2560 1440 $false)) -Preset 'triple' -Settings $S
+  Assert ($p.Ok -and (Has $p.Notes 'recognised by geometry') -and (RectIs $p.Rect -2560 0 8560 1440)) 'A34 geometry fallback accepts two equal 2560x1440 sides (no EDID identity)' (($p.Problems + $p.Notes) -join ' | ')
+  $p = Get-CockpitPlan -Mons @((Bug 'DISPLAY2' -2560 0 2560 1440 $false), (Bug 'DISPLAY1' 0 0 3440 1440 $true), (Bug 'DISPLAY3' 3440 0 2560 1440 $false)) -Preset 'triple' -Settings $S
+  Assert ($p.Ok -and (Has $p.Notes 'recognised by geometry') -and (RectIs $p.Rect -2560 0 8560 1440)) 'A35 the one-EDID-on-all-displays read-out with 2560x1440 sides: OK by geometry'
+  $p = Get-CockpitPlan -Mons @((DellD 'DISPLAY3' -2560 0), (UW), (Dell 'DISPLAY1' 3440 180)) -Preset 'triple' -Settings $S
+  Assert ($p.Ok -and (RectIs $p.Rect -2560 0 7920 1440) -and (Has $p.Notes 'Side widths differ')) 'A36 EDID-identified mixed sides (one DSR, one native): unchanged behaviour - accepted with the side-width note' (($p.Problems + $p.Notes) -join ' | ')
+  Assert ((Get-MenuWidthScale 7280 3440) -eq '0.47' -and (Get-MenuWidthScale 8560 3440) -eq '0.4' -and (Get-MenuWidthScale 3440 3440) -eq '1' -and (Get-MenuWidthScale 640 3440) -eq '1') 'A37 menuwidthscale auto: 7280 -> 0.47, 8560 -> 0.4, capped at 1'
+  $v = Resolve-CockpitValues (Get-DefaultSettings).cockpit ([pscustomobject]@{ X = -2560; Y = 0; W = 8560; H = 1440 }) 3440
+  Assert ($v.res_width -eq '8560' -and $v.res_height -eq '1440' -and $v.menuwidthscale -eq '0.4' -and $v.fov -eq '0.6667' -and $v.fullscreen -eq 'false') 'A38 default (auto) cockpit values for the DSR window: 8560x1440, menuwidthscale 0.4, fov unchanged'
+  $ok = $false; try { Resolve-CockpitValues (Get-DefaultSettings).cockpit $null 0 | Out-Null } catch { $ok = $_.Exception.Message -match 'not known' }
+  Assert $ok 'A38 auto values without a known window: error, no guess'
+  $dj = Join-Path $run 'topo-dsr.json'; $dsr | ConvertTo-Json | Set-Content -LiteralPath $dj -Encoding UTF8
+  $r = Invoke-Tool 'x4cockpit3.ps1' @('-Json', '-MonitorsJson', $dj)
+  $jl = @($r.Out -split "`r?`n" | Where-Object { $_ -like '@@X4JSON *' }) | Select-Object -Last 1
+  $j = $null; if ($jl) { $j = $jl.Substring(9) | ConvertFrom-Json }
+  Assert ($r.Code -eq 0 -and $j -and $j.triple.ok -and $j.triple.rect.x -eq -2560 -and $j.triple.rect.w -eq 8560 -and $j.triple.rect.h -eq 1440) 'A39 x4cockpit3.ps1 -Json with DSR sides: triple ok, rect -2560,0,8560,1440' $r.Out
+
   # CLI with synthetic topologies (implies WhatIf - never moves a window)
   $tj = Join-Path $run 'topo-bothleft.json'; $bothLeft | ConvertTo-Json | Set-Content -LiteralPath $tj -Encoding UTF8
   $gj = Join-Path $run 'topo-target.json'; $target | ConvertTo-Json | Set-Content -LiteralPath $gj -Encoding UTF8
@@ -191,7 +215,8 @@ try {
   $bk = Join-Path $run 'backups'; $st = Join-Path $run 'state'; $flag = Join-Path $st 'cockpit-active.flag'
   $sf = Join-Path $run 'settings-test.json'
   ([ordered]@{ profileDir = $prof; gameExe = $fakeExe; backupDir = $bk; stateDir = $st; companionSkipFlag = $flag
-      companionWindowTitle = 'x4cockpit3-test-no-such-window'; sideMatch = 'DELD05F|P2714H' } | ConvertTo-Json) | Set-Content -LiteralPath $sf -Encoding UTF8
+      companionWindowTitle = 'x4cockpit3-test-no-such-window'; sideMatch = 'DELD05F|P2714H'
+      cockpit = [ordered]@{ res_width = '7280'; res_height = '1440'; menuwidthscale = '0.47' } } | ConvertTo-Json) | Set-Content -LiteralPath $sf -Encoding UTF8   # explicit values: independent of the live monitors
   $stateFile = Join-Path $st 'cockpit-state.json'
   function BackupCount { if (Test-Path -LiteralPath $bk) { return @(Get-ChildItem -LiteralPath $bk -File).Count } else { return 0 } }
 
@@ -281,16 +306,36 @@ try {
   $orig2 = Hash $cfg2
   $sf2 = Join-Path $run 'settings-test2.json'
   ([ordered]@{ profileDir = $prof2; gameExe = $fakeExe; backupDir = (Join-Path $run 'backups2'); stateDir = (Join-Path $run 'state2'); companionSkipFlag = 'none'; companionWindowTitle = 'x4cockpit3-test-no-such-window' } | ConvertTo-Json) | Set-Content -LiteralPath $sf2 -Encoding UTF8
-  $r = Invoke-Tool 'cockpit.ps1' @('on', '-SettingsFile', $sf2)
+  # (settings-test2.json has no cockpit section: the default 'auto' values, here from the synthetic target topology)
+  $r = Invoke-Tool 'cockpit.ps1' @('on', '-SettingsFile', $sf2, '-MonitorsJson', $gj)
   $a2 = Read-ConfigFile $cfg2
   Assert ($r.Code -eq 0 -and $a2.Bom -and -not $a2.Text.Contains("`r`n") -and $a2.Text -match "`t<menuwidthscale>0\.47</menuwidthscale>`n</root>" -and $a2.Text -match '<confinemouse>true</confinemouse>') 'B10 BOM, LF, tab indent and self-closing element handled' $r.Out
-  $r = Invoke-Tool 'cockpit.ps1' @('off', '-SettingsFile', $sf2)
+  $r = Invoke-Tool 'cockpit.ps1' @('off', '-SettingsFile', $sf2, '-MonitorsJson', $gj)
   Assert ($r.Code -eq 0 -and (Hash $cfg2) -eq $orig2) 'B10 round trip byte-identical (no final newline, BOM kept)' $r.Out
+
+  # 'auto' values follow the cockpit window: native sides 7280x1440 / 0.47, DSR sides 8560x1440 / 0.4
+  $r = Invoke-Tool 'cockpit.ps1' @('on', '-Json', '-SettingsFile', $sf2, '-MonitorsJson', $dj); $j = J $r.Out
+  $a2 = (Read-ConfigFile $cfg2).Text
+  Assert ($r.Code -eq 0 -and $j.result -eq 'on' -and $j.rect.x -eq -2560 -and $j.rect.w -eq 8560 -and $j.rectSource -eq 'layout' -and $a2 -match '<res_width>8560</res_width>' -and $a2 -match '<res_height>1440</res_height>' -and $a2 -match '<menuwidthscale>0\.4</menuwidthscale>' -and $a2 -match '<fov>0\.6667</fov>') 'B14 on with DSR sides (auto): config 8560x1440, menuwidthscale 0.4, rect in -Json' $r.Out
+  $r = Invoke-Tool 'cockpit.ps1' @('status', '-Json', '-SettingsFile', $sf2, '-MonitorsJson', $dj); $j = J $r.Out
+  $r2 = Invoke-Tool 'cockpit.ps1' @('status', '-Json', '-SettingsFile', $sf2, '-MonitorsJson', $gj); $j2 = J $r2.Out
+  Assert ($j.valuesMatch -and -not $j2.valuesMatch -and @($j2.mismatch) -contains 'res_width' -and @($j2.mismatch) -contains 'menuwidthscale') 'B14 status follows the arrangement: matches the DSR layout, differs (res_width, menuwidthscale) for the native one' ($r.Out + $r2.Out)
+  $r = Invoke-Tool 'cockpit.ps1' @('on', '-SettingsFile', $sf2, '-MonitorsJson', $gj)
+  $a2 = (Read-ConfigFile $cfg2).Text
+  Assert ($r.Code -eq 0 -and $r.Out -match 'already ON' -and $a2 -match '<res_width>7280</res_width>' -and $a2 -match '<menuwidthscale>0\.47</menuwidthscale>') 'B14 on again after switching back to native sides: 7280 / 0.47 re-applied, originals kept' $r.Out
+  $r = Invoke-Tool 'cockpit.ps1' @('off', '-SettingsFile', $sf2, '-MonitorsJson', $dj)
+  Assert ($r.Code -eq 0 -and (Hash $cfg2) -eq $orig2) 'B14 off after both layouts: byte-identical original' $r.Out
+  $r = Invoke-Tool 'cockpit.ps1' @('on', '-Json', '-SettingsFile', $sf2, '-MonitorsJson', $tj); $j = J $r.Out
+  Assert ($r.Code -eq 2 -and $j.result -eq 'refused-layout' -and $r.Out -match "are 'auto'" -and (Hash $cfg2) -eq $orig2 -and -not (Test-Path -LiteralPath (Join-Path $run 'state2\cockpit-state.json'))) 'B15 auto values + mismatching arrangement: on refused (refused-layout), nothing written' $r.Out
+  $r = Invoke-Tool 'cockpit.ps1' @('status', '-Json', '-SettingsFile', $sf2, '-MonitorsJson', $tj); $j = J $r.Out
+  Assert ($r.Code -eq 0 -and $j.result -eq 'off' -and $j.message -match 'auto values unknown') 'B15 status still works and says why the auto values are unknown' $r.Out
+  $r = Invoke-Tool 'cockpit.ps1' @('on', '-WhatIf', '-Json', '-SettingsFile', $sf2, '-MonitorsJson', $tj, '-Rect:-2560,0,8560,1440'); $j = J $r.Out
+  Assert ($r.Code -eq 0 -and $j.result -eq 'whatif' -and $j.rectSource -eq 'rect' -and $j.values.res_width.cockpit -eq '8560' -and $j.values.menuwidthscale.cockpit -eq '0.4' -and (Hash $cfg2) -eq $orig2) 'B16 -Rect: auto values from that window (centre width from the monitors), WhatIf' $r.Out
 
   $dup = "<?xml version=`"1.0`"?>`r`n<root>`r`n  <fov>1.0</fov>`r`n  <fov>1.2</fov>`r`n</root>`r`n"
   [IO.File]::WriteAllText($cfg2, $dup)
   $hd = Hash $cfg2
-  $r = Invoke-Tool 'cockpit.ps1' @('on', '-SettingsFile', $sf2)
+  $r = Invoke-Tool 'cockpit.ps1' @('on', '-SettingsFile', $sf2, '-MonitorsJson', $gj)
   Assert ($r.Code -eq 1 -and $r.Out -match '2 times' -and (Hash $cfg2) -eq $hd) 'B11 duplicated key: refused, unchanged' $r.Out
 
   $docs = Join-Path $run 'docs'
@@ -309,6 +354,46 @@ try {
   '{ "cockpit": { "fov": "2.5" } }' | Set-Content -LiteralPath $bad -Encoding UTF8
   $ok = $false; try { Read-CockpitSettings -ToolRoot $root -SettingsFile $bad | Out-Null } catch { $ok = $_.Exception.Message -match 'outside' }
   Assert $ok 'B13 settings: fov out of range is rejected'
+
+  # ================================================================== F: fix-displays.ps1 -Sides (synthetic monitor lists = WhatIf only)
+  Write-Host '== F: fix-displays -Sides (synthetic outputs, never applied)'
+  function O($dev, $code, $via, $w, $h, $hz, $x, $y, $modes) { [pscustomobject]@{ Dev = "\\.\$dev"; Code = $code; Via = $via; W = $w; H = $h; Hz = $hz; X = $x; Y = $y; Modes = @($modes | ForEach-Object { $q = $_ -split 'x|@'; [pscustomobject]@{ W = [int]$q[0]; H = [int]$q[1]; Hz = [int]$q[2] } }) } }
+  $uwModes = @('3440x1440@100', '3440x1440@60', '2560x1080@60', '1920x1080@60')
+  $dellNative = @('1920x1080@60', '1680x1050@60', '1280x720@60')
+  $dellDsr = $dellNative + @('2560x1440@60')
+  function OJ([string]$name, $list) { $f = Join-Path $run $name; @($list) | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $f -Encoding UTF8; return $f }
+  function FD([string[]]$A) { $r = Invoke-Tool 'fix-displays.ps1' $A; $l = @($r.Out -split "`r?`n" | Where-Object { $_ -like '@@X4JSON *' }) | Select-Object -Last 1; $jj = $null; if ($l) { $jj = $l.Substring(9) | ConvertFrom-Json }; return [pscustomobject]@{ Code = $r.Code; Out = $r.Out; J = $jj } }
+  $oNat = OJ 'outputs-native.json' @((O 'DISPLAY1' 'AUS3438' 'laptop-hdmi' 3440 1440 100 0 0 $uwModes), (O 'DISPLAY2' 'DELD05F' 'dock' 1920 1080 60 -1920 180 $dellDsr), (O 'DISPLAY3' 'DELD05E' 'dock' 1920 1080 60 3440 180 $dellDsr))
+  $r = FD @('-Sides', 'dsr', '-Json', '-OutputsJson', $oNat)
+  $plan1 = @($r.J.planned)
+  $pL = $plan1 | Where-Object { $_.dev -eq '\\.\DISPLAY2' }; $pR = $plan1 | Where-Object { $_.dev -eq '\\.\DISPLAY3' }; $pU = $plan1 | Where-Object { $_.dev -eq '\\.\DISPLAY1' }
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'whatif' -and $r.J.available -and $r.J.target -eq '2560x1440' -and $pL.w -eq 2560 -and $pL.h -eq 1440 -and $pL.x -eq -2560 -and $pL.y -eq 0 -and $pR.x -eq 3440 -and $pR.y -eq 0 -and $pR.hz -eq 60 -and $pU.w -eq 3440 -and $pU.hz -eq 100 -and $pU.primary) 'F1 -Sides dsr, DSR offered: plan left 2560x1440@60 at -2560,0, right at 3440,0, ultrawide unchanged and main' $r.Out
+  Assert ($r.J.rect.x -eq -2560 -and $r.J.rect.y -eq 0 -and $r.J.rect.w -eq 8560 -and $r.J.rect.h -eq 1440 -and $r.Out -match 'WhatIf - would set' -and $r.Out -match 'DISPLAY2\s+DELD05F\s+2560x1440@60 at -2560,0') 'F1 WhatIf output: the modes to set and the cockpit rectangle -2560,0,8560,1440' $r.Out
+  $oNoDsr = OJ 'outputs-nodsr.json' @((O 'DISPLAY1' 'AUS3438' 'laptop-hdmi' 3440 1440 100 0 0 $uwModes), (O 'DISPLAY2' 'DELD05F' 'dock' 1920 1080 60 -1920 180 $dellDsr), (O 'DISPLAY3' 'DELD05E' 'dock' 1920 1080 60 3440 180 $dellNative))
+  $r = FD @('-Sides', 'dsr', '-Json', '-OutputsJson', $oNoDsr)
+  Assert ($r.Code -eq 4 -and $r.J.result -eq 'dsr-unavailable' -and -not $r.J.available -and $r.Out -match 'DSR is not enabled' -and $r.Out -match 'DISPLAY3' -and $r.Out -notmatch 'DISPLAY2 \(DELD05F\)' -and @($r.J.planned).Count -eq 0) 'F2 DSR offered on one Dell only: dsr-unavailable (exit 4), names the other one, plans nothing' $r.Out
+  $oDsr = OJ 'outputs-dsr.json' @((O 'DISPLAY1' 'AUS3438' 'laptop-hdmi' 3440 1440 100 0 0 $uwModes), (O 'DISPLAY2' 'DELD05F' 'dock' 2560 1440 60 -2560 0 $dellDsr), (O 'DISPLAY3' 'DELD05E' 'dock' 2560 1440 60 3440 0 $dellDsr))
+  $r = FD @('-Sides', 'dsr', '-Json', '-OutputsJson', $oDsr)
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'already') 'F3 already in the DSR layout: already, nothing to change' $r.Out
+  $r = FD @('-Sides', 'native', '-Json', '-OutputsJson', $oDsr)
+  $pL = @($r.J.planned) | Where-Object { $_.dev -eq '\\.\DISPLAY2' }; $pR = @($r.J.planned) | Where-Object { $_.dev -eq '\\.\DISPLAY3' }
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'whatif' -and $pL.w -eq 1920 -and $pL.h -eq 1080 -and $pL.x -eq -1920 -and $pL.y -eq 180 -and $pR.x -eq 3440 -and $pR.y -eq 180 -and $r.J.rect.w -eq 7280) 'F4 -Sides native from DSR: 1920x1080 at -1920,180 and 3440,180 (rect 7280)' $r.Out
+  $r = FD @('-Sides', 'native', '-Json', '-OutputsJson', $oNat)
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'already') 'F4 -Sides native when native: already' $r.Out
+  $oLap = OJ 'outputs-laptop.json' @((O 'DISPLAY4' 'NCP004D' 'internal' 1920 1080 144 -3840 180 @('1920x1080@144')), (O 'DISPLAY1' 'AUS3438' 'laptop-hdmi' 3440 1440 100 0 0 $uwModes), (O 'DISPLAY2' 'DELD05F' 'dock' 1920 1080 60 -1920 180 $dellDsr), (O 'DISPLAY3' 'DELD05E' 'dock' 1920 1080 60 3440 180 $dellDsr))
+  $r = FD @('-Sides', 'dsr', '-Json', '-OutputsJson', $oLap)
+  $pP = @($r.J.planned) | Where-Object { $_.dev -eq '\\.\DISPLAY4' }
+  Assert ($r.Code -eq 0 -and $r.J.result -eq 'whatif' -and $pP.x -eq -4480 -and $pP.w -eq 1920 -and $pP.hz -eq 144) 'F5 laptop panel on: kept in its mode, moved left of the wider left side monitor (x=-4480)' $r.Out
+  $oNoUw = OJ 'outputs-nouw.json' @((O 'DISPLAY2' 'DELD05F' 'dock' 1920 1080 60 0 0 $dellDsr), (O 'DISPLAY3' 'DELD05E' 'dock' 1920 1080 60 1920 0 $dellDsr))
+  $r = FD @('-Sides', 'dsr', '-Json', '-OutputsJson', $oNoUw)
+  Assert ($r.Code -eq 2 -and $r.J.result -eq 'refused-layout') 'F6 no ultrawide on the desktop: refused-layout (exit 2)' $r.Out
+  $r = FD @('-Sides', 'dsr', '-Revert', '-OutputsJson', $oNat)
+  Assert ($r.Code -eq 1 -and $r.Out -match 'cannot be combined') 'F7 -Sides with -Revert: refused as a usage error' $r.Out
+  # live, read-only: -WhatIf only asks the driver (CDS_TEST); the arrangement must be exactly the same afterwards
+  $before = @(Get-LiveMonitors | ForEach-Object { "$($_.Device) $($_.W)x$($_.H) $($_.X),$($_.Y)" }) -join '; '
+  $r = FD @('-Sides', 'dsr', '-WhatIf', '-Json')
+  $after = @(Get-LiveMonitors | ForEach-Object { "$($_.Device) $($_.W)x$($_.H) $($_.X),$($_.Y)" }) -join '; '
+  Assert ($r.J -and @('whatif', 'already', 'dsr-unavailable', 'refused-layout') -contains $r.J.result -and $before -eq $after -and $r.Out -notmatch 'refused \(') "F8 live -Sides dsr -WhatIf: $($r.J.result) (DSR offered: $($r.J.available)); driver accepts every planned mode; arrangement unchanged" $r.Out
 
   # ================================================================== C: real window code on a dummy window
   Write-Host '== C: window code on an invisible dummy window'

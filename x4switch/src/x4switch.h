@@ -62,9 +62,10 @@ typedef enum {
     M_DASH_NONE, M_DASH_WATCHER, M_DASH_WAIT_OK, M_DASH_WAIT_TIMEOUT, M_DASH_SELF, M_DASH_OPENED, M_DASH_PRESENT,
     M_DASH_FAILED, M_DASH_DRY, M_DRY_RUN, M_DRY_GAME_CMD, M_BUSY, M_SKIP_KIT_SINGLE,
     M_KIT_KEEPS_GAME_SAFE, M_SCRIPT_TIMEOUT, M_SCRIPT_FAILED,
+    M_SIDES_STEP, M_SIDES_APPLIED, M_SIDES_ALREADY, M_SIDES_WHATIF, M_SIDES_NO_DSR, M_SIDES_FAILED, S_SIDES_DSR, S_SIDES_NATIVE,
     /* settings window */
     S_SET_TITLE, S_SET_GAME, S_SET_BROWSE, S_SET_ARGS, S_SET_ARGS_HINT, S_SET_RECT, S_SET_RECT_HINT, S_SET_LANG,
-    S_SET_LANG_AUTO, S_SET_CLOSE, S_SET_SAVE, S_SET_CANCEL, S_SET_PATHS, S_SET_BAD_RECT, S_YES, S_NO,
+    S_SET_LANG_AUTO, S_SET_CLOSE, S_SET_DSR, S_SET_SAVE, S_SET_CANCEL, S_SET_PATHS, S_SET_BAD_RECT, S_YES, S_NO,
     S_COUNT
 } StrId;
 
@@ -87,6 +88,7 @@ typedef struct {
     wchar_t gameExe[X4S_PATH];
     wchar_t gameArgs[1024];
     wchar_t rect[64];
+    wchar_t sideScaling[16];         /* "dsr" (default: side monitors in the DSR mode matching the centre, if offered) | "native" */
     int closeAfterStart;
     wchar_t cockpitDir[X4S_PATH];
     wchar_t companionDir[X4S_PATH];

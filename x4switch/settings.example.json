@@ -10,6 +10,8 @@
   "_gameArgs": "Arguments for X4.exe in both modes, e.g. -debug all -logfile debug.log. '' = none.",
   "rect": "",
   "_rect": "Cockpit window rectangle 'x,y,w,h' (e.g. -1920,0,7280,1440). '' = computed from the live monitor arrangement (recommended).",
+  "sideScaling": "dsr",
+  "_sideScaling": "Cockpit: 'dsr' (default) = before the start the side monitors are put into the DSR mode that matches the centre monitor's pixel size (e.g. 2560x1440 next to a 3440x1440 ultrawide; the kit's fix-displays.ps1 -Sides dsr), if the driver offers it on both - otherwise they stay native; 'native' = side monitors in their native mode. Single monitor always puts them back to native. Not used while 'rect' is set.",
   "closeAfterStart": false,
   "cockpitDir": "",
   "_cockpitDir": "The x4cockpit3 kit. '' = <this folder>\\..\\x4cockpit3.",

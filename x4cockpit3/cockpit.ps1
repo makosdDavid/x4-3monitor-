@@ -11,6 +11,11 @@
          exist before are removed again), deletes the state file and the companion flag.
   status: shows the current mode, values, game process and companion window. Changes nothing.
 
+  Values set to 'auto' in settings.json (default for res_width, res_height, menuwidthscale) follow the cockpit
+  window of the LIVE monitor arrangement ('triple' preset): 7280x1440 / 0.47 with 1920x1080 side monitors,
+  8560x1440 / 0.40 with 2560x1440 (DSR) side monitors. -Rect "x,y,w,h" uses that window instead; -MonitorsJson a
+  synthetic monitor list (tests). With 'auto' and a mismatching arrangement, 'on' is refused.
+
   -WhatIf prints the exact line diff and changes nothing (allowed while the game runs).
   The file is edited textually: only the touched elements change; line endings, BOM, comments and order stay.
   Backups are never deleted by this tool.
@@ -26,17 +31,40 @@ param(
   [Parameter(Position = 0)][ValidateSet('on', 'off', 'status')][string]$Mode = 'status',
   [switch]$WhatIf,
   [string]$SettingsFile = '',
+  [string]$Rect = '',
+  [string]$MonitorsJson = '',
   [switch]$Json
 )
 # -Json: after the normal text, one line "@@X4JSON " + compact JSON (for the x4switch manager):
 #   { tool:"cockpit", action, result, exit, whatIf, configPath, mode:"on"|"off", since, gameRunning, gamePids[],
-#     valuesMatch, mismatch[], values{key:{now,cockpit}}, flag, flagPresent, changed, backup, message }
+#     valuesMatch, mismatch[], values{key:{now,cockpit}}, rect{x,y,w,h}|null, rectSource:"layout"|"rect"|"",
+#     flag, flagPresent, changed, backup, message }
 #   result: status -> "on"|"off" ; on -> "on" ; off -> "off" | "already-off" (exit 2) ; -WhatIf -> "whatif" ;
-#           "refused-game-running" | "refused-profile-mismatch" | "error".   Exit codes unchanged (0 / 2 / 1).
+#           "refused-game-running" | "refused-profile-mismatch" | "refused-layout" (on with 'auto' values and no usable
+#           cockpit window) | "error".   Exit codes unchanged (0 / 2 / 1).
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'lib\Common.ps1')
 . (Join-Path $here 'lib\Config.ps1')
+. (Join-Path $here 'lib\Layout.ps1')
+
+function Get-CockpitWindow($Settings) {
+  # The cockpit window for 'auto' values: -Rect if given, else the 'triple' plan of the live (or -MonitorsJson)
+  # monitors. Returns Rect (or $null), CentreW, Source, Problem. Needs lib\Native.ps1 loaded.
+  if ($MonitorsJson) { $mons = @(Read-MonitorsJson $MonitorsJson) } else { $mons = @(Get-LiveMonitors) }
+  $c = Resolve-CentreMonitor $mons $Settings
+  if ($Rect) {
+    $v = @($Rect -split ',' | ForEach-Object { $_.Trim() })
+    if ($v.Count -ne 4 -or @($v | Where-Object { $_ -notmatch '^-?\d+$' }).Count -gt 0 -or [int]$v[2] -lt 16 -or [int]$v[3] -lt 16) {
+      return [pscustomobject]@{ Rect = $null; CentreW = 0; Source = 'rect'; Problem = "-Rect must be ""x,y,w,h"" with integers and w,h >= 16 (got '$Rect')" }
+    }
+    $cw = 0; if ($c) { $cw = $c.W }   # menuwidthscale 'auto' needs the centre monitor; none found = error, no guess
+    return [pscustomobject]@{ Rect = [pscustomobject]@{ X = [int]$v[0]; Y = [int]$v[1]; W = [int]$v[2]; H = [int]$v[3] }; CentreW = $cw; Source = 'rect'; Problem = '' }
+  }
+  $plan = Get-CockpitPlan -Mons $mons -Preset 'triple' -Settings $Settings
+  if (-not $plan.Ok) { return [pscustomobject]@{ Rect = $null; CentreW = 0; Source = 'layout'; Problem = 'the monitor arrangement does not match the cockpit (x4cockpit3.cmd shows what to move): ' + ($plan.Problems -join ' | ') } }
+  return [pscustomobject]@{ Rect = $plan.Rect; CentreW = $plan.Centre.W; Source = 'layout'; Problem = '' }
+}
 
 function Show-Companion($Settings) {
   if (-not $Settings.companionWindowTitle) { return }
@@ -69,8 +97,8 @@ function Write-Diff([string]$OldText, $Rows) {
 }
 
 $J = [ordered]@{ tool = 'cockpit'; action = $Mode; result = ''; exit = 0; whatIf = [bool]$WhatIf; configPath = ''; mode = ''; since = ''
-  gameRunning = $false; gamePids = @(); valuesMatch = $false; mismatch = @(); values = [ordered]@{}; flag = ''; flagPresent = $false
-  changed = 0; backup = ''; message = '' }
+  gameRunning = $false; gamePids = @(); valuesMatch = $false; mismatch = @(); values = [ordered]@{}; rect = $null; rectSource = ''
+  flag = ''; flagPresent = $false; changed = 0; backup = ''; message = '' }
 function Done([int]$Code, [string]$Result, [string]$Message = '') {
   $J.exit = $Code; $J.result = $Result; if ($Message) { $J.message = $Message }
   if ($J.flag) { $J.flagPresent = [bool](Test-Path -LiteralPath $J.flag) }
@@ -99,20 +127,37 @@ try {
   $J.gameRunning = ($game.Count -gt 0); $J.gamePids = @($game | ForEach-Object { [int]$_.Id })
   $J.mode = $(if ($state) { 'on' } else { 'off' }); if ($state) { $J.since = [string]$state.createdLocal }
 
+  # 'auto' values follow the cockpit window (live arrangement, or -Rect / -MonitorsJson)
+  $values = $settings.cockpit; $autoProblem = ''
+  if (Test-CockpitAuto $settings.cockpit) {
+    try { . (Join-Path $here 'lib\Native.ps1'); $win = Get-CockpitWindow $settings; if ($win.Rect) { [void](Resolve-CockpitValues $settings.cockpit $win.Rect $win.CentreW) } }
+    catch { $win = [pscustomobject]@{ Rect = $null; Source = 'layout'; Problem = "the cockpit window could not be determined ($($_.Exception.Message))" } }   # never blocks 'off' or 'status'
+    if ($win.Rect) {
+      $values = Resolve-CockpitValues $settings.cockpit $win.Rect $win.CentreW
+      $J.rect = [ordered]@{ x = $win.Rect.X; y = $win.Rect.Y; w = $win.Rect.W; h = $win.Rect.H }; $J.rectSource = $win.Source
+      $auto = @($settings.cockpit.Keys | Where-Object { [string]$settings.cockpit[$_] -eq 'auto' } | ForEach-Object { "$_=$($values[$_])" }) -join ', '
+      Write-Host (Fmt 'window : ({0},{1}) {2}x{3} ({4}) -> auto values: {5}' $win.Rect.X $win.Rect.Y $win.Rect.W $win.Rect.H $(if ($win.Source -eq 'rect') { 'from -Rect' } elseif ($MonitorsJson) { 'monitor list from -MonitorsJson' } else { 'live monitor arrangement' }) $auto)
+    } else {
+      $autoProblem = $win.Problem; $J.rectSource = $win.Source
+      Write-Host "window : unknown - $autoProblem"
+    }
+  }
+
   $cfg = Read-ConfigFile $cfgPath
   $mis = @()
-  foreach ($k in $settings.cockpit.Keys) {
+  foreach ($k in $values.Keys) {
     $e = @(Find-ConfigElement $cfg.Text $k)
     $cur = '(absent)'; if ($e.Count -ge 1) { $cur = $e[0].Value }
-    $J.values[$k] = [ordered]@{ now = $cur; cockpit = [string]$settings.cockpit[$k] }
-    if ($cur -ne [string]$settings.cockpit[$k]) { $mis += $k }
+    $J.values[$k] = [ordered]@{ now = $cur; cockpit = [string]$values[$k] }
+    if (-not (Test-SameValue $cur ([string]$values[$k]))) { $mis += $k }
   }
   $J.mismatch = $mis; $J.valuesMatch = ($mis.Count -eq 0)
 
   if ($Mode -eq 'status') {
-    foreach ($k in $settings.cockpit.Keys) {
-      Write-Host (Fmt '  {0,-15} now {1,-8} cockpit {2}' $k $J.values[$k].now $settings.cockpit[$k])
+    foreach ($k in $values.Keys) {
+      Write-Host (Fmt '  {0,-15} now {1,-8} cockpit {2}' $k $J.values[$k].now $values[$k])
     }
+    if ($autoProblem) { $J.message = "auto values unknown: $autoProblem" }
     if ($flag) { Write-Host "companion flag: $flag - $(if (Test-Path -LiteralPath $flag) { 'present' } else { 'absent' })" }
     Show-Companion $settings
     Done 0 $J.mode
@@ -127,7 +172,10 @@ try {
   }
 
   if ($Mode -eq 'on') {
-    $values = $settings.cockpit
+    if ($autoProblem) {
+      Write-Host "REFUSED: res_width/res_height/menuwidthscale are 'auto' (they follow the cockpit window), but $autoProblem. Fix the arrangement, or give the window with -Rect ""x,y,w,h""."
+      Done 2 'refused-layout' $autoProblem
+    }
     $edit = Get-ConfigEdit -Text $cfg.Text -Values $values
     $rows = @($edit.Changes | ForEach-Object {
         $from = $null; if ($_.Existed) { $from = $_.OldRaw }
@@ -214,7 +262,7 @@ try {
   Remove-Item -LiteralPath $statePath
   if ($flag -and (Test-Path -LiteralPath $flag)) { Remove-Item -LiteralPath $flag; Write-Host "flag   : removed $flag" }
   Write-Host 'Cockpit mode is OFF: the previous values are back. The companion window will open normally on the next game start.'
-  $J.changed = $n; $J.mode = 'off'; $J.mismatch = @($settings.cockpit.Keys | Where-Object { $e = @(Find-ConfigElement $res.NewText $_); -not ($e.Count -ge 1 -and $e[0].Value -eq [string]$settings.cockpit[$_]) }); $J.valuesMatch = ($J.mismatch.Count -eq 0); Done 0 'off'
+  $J.changed = $n; $J.mode = 'off'; $J.mismatch = @($values.Keys | Where-Object { $e = @(Find-ConfigElement $res.NewText $_); -not ($e.Count -ge 1 -and (Test-SameValue $e[0].Value ([string]$values[$_]))) }); $J.valuesMatch = ($J.mismatch.Count -eq 0); Done 0 'off'
 } catch {
   Write-Host "ERROR: $($_.Exception.Message)"
   if (-not $J.message) { $J.message = $_.Exception.Message }; Done 1 'error'
