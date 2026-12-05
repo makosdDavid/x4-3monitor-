@@ -55,6 +55,14 @@ function Get-DefaultSettings {
       menuwidthscale = 'auto'   # 'auto' = largest 2-decimal value that keeps menus on the centre monitor (0.47 / 0.40)
       confinemouse   = 'true'
     }
+    # 'cockpit.ps1 on -Preset onescreen': the game full size on ONE screen (e.g. the laptop alone). Same keys and
+    # rules as 'cockpit'; 'auto' = the primary monitor's resolution. Keys not listed keep their normal values.
+    onescreen            = [ordered]@{
+      fullscreen = 'false'
+      borderless = 'true'
+      res_width  = 'auto'
+      res_height = 'auto'
+    }
   }
 }
 
@@ -68,14 +76,14 @@ function Read-CockpitSettings {
     $j = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
     foreach ($p in $j.PSObject.Properties) {
       if ($p.Name.StartsWith('_')) { continue }
-      if ($p.Name -eq 'cockpit') {
+      if ($p.Name -eq 'cockpit' -or $p.Name -eq 'onescreen') {
         if ($null -eq $p.Value) { continue }
         foreach ($q in $p.Value.PSObject.Properties) {
           if ($q.Name.StartsWith('_')) { continue }
           if ($script:AllowedCockpitKeys -notcontains $q.Name) {
-            throw "settings: cockpit key '$($q.Name)' is not allowed (allowed: $($script:AllowedCockpitKeys -join ', '))"
+            throw "settings: $($p.Name) key '$($q.Name)' is not allowed (allowed: $($script:AllowedCockpitKeys -join ', '))"
           }
-          if ($null -eq $q.Value) { $s.cockpit.Remove($q.Name) } else { $s.cockpit[$q.Name] = ConvertTo-InvString $q.Value }
+          if ($null -eq $q.Value) { $s[$p.Name].Remove($q.Name) } else { $s[$p.Name][$q.Name] = ConvertTo-InvString $q.Value }
         }
       } elseif ($s.Contains($p.Name)) {
         $s[$p.Name] = $p.Value
@@ -97,6 +105,7 @@ function Read-CockpitSettings {
   $s.yTolerancePx = [int]$s.yTolerancePx
   $s.fovBaseAspect = [double]$s.fovBaseAspect
   Test-CockpitValues $s.cockpit
+  Test-CockpitValues $s.onescreen
   return $s
 }
 

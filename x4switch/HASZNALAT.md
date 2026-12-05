@@ -3,6 +3,7 @@
 **Mire jó:** egy ablakból választod ki, hogyan induljon az X4:
 - **Pilótafülke – három monitor**: egy keret nélküli játékablak a bal Dell | ultrawide | jobb Dell monitoron.
 - **Egy monitor + műszerfal**: a szokásos játék a fő monitoron, mellette böngészőablakban az X4 Companion térkép.
+- **Egy képernyő – teljes méret**: a játék teljes méretben a fő képernyőn, annak felbontásán (pl. csak a laptopon), műszerfal-ablak nélkül.
 
 Szkriptet nem kell kézzel futtatnod.
 
@@ -27,6 +28,12 @@ készít), elindítja a játékot az ablak-hookkal, és kiírja: **AKTÍV** a ho
 (y=180), elindítja a játékot normálisan, és
 gondoskodik a műszerfalról: ha fut a Companion figyelő, ő nyitja meg; ha nem, a kezelő indítja el a szervert és
 nyitja meg az ablakot – soha nem kettőt.
+
+**Egy képernyő – teljes méret:** visszaállítja a normál `config.xml`-értékeket, majd beírja: keret nélküli teljes
+képernyő (`borderless` be, `fullscreen` ki) és a fő képernyő felbontása (laptopon 1920×1080). Előtte mentést készít, a
+monitorokhoz nem nyúl, a Companion ablakát nem nyitja meg (a gombbal kérésre megnyitható). A következő **Egy monitor +
+műszerfal** vagy **Pilótafülke** indítás visszaállítja a megszokott értékeket. Kizárólagos teljes képernyőhöz a
+`tools\x4cockpit3\settings.json` `onescreen` részében: `fullscreen` = `true`, `borderless` = `false`.
 
 A játék a kezelőtől függetlenül indul: ha a kezelőt bezárod, a játék tovább fut.
 

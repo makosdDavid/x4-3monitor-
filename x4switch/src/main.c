@@ -1,7 +1,7 @@
 /* X4Switch - entry point: GUI by default, command-line equivalents for scripting and tests.
  *
  *   X4Switch.exe                                   the window
- *   X4Switch.exe --mode cockpit|single [--no-start] [--dry-run] [--json]
+ *   X4Switch.exe --mode cockpit|single|onescreen [--no-start] [--dry-run] [--json]
  *   X4Switch.exe --status [--json]                 read-only status (also: --dry-run alone)
  *   X4Switch.exe --open-dashboard [--dry-run]      start the companion server if needed, open its window if none
  *   X4Switch.exe --check-monitors                  the kit's arrangement check
@@ -52,7 +52,7 @@ static void cli_report(void *ctx, int kind, const wchar_t *t) {
 static void usage(void) {
     out_line(L"X4Switch " X4S_VERSION L" - choose how X4: Foundations starts (unofficial fan project).");
     out_line(L"  X4Switch.exe                                  the window");
-    out_line(L"  X4Switch.exe --mode cockpit|single [--no-start] [--dry-run] [--json]");
+    out_line(L"  X4Switch.exe --mode cockpit|single|onescreen [--no-start] [--dry-run] [--json]");
     out_line(L"  X4Switch.exe --status [--json]                read-only status (also --dry-run alone)");
     out_line(L"  X4Switch.exe --open-dashboard [--dry-run]");
     out_line(L"  X4Switch.exe --check-monitors");
@@ -99,7 +99,7 @@ int main(void) {
         else bad = 1;
     }
     int modeId = -1;
-    if (mode) { if (!_wcsicmp(mode, L"cockpit")) modeId = MODE_COCKPIT; else if (!_wcsicmp(mode, L"single")) modeId = MODE_SINGLE; else bad = 1; }
+    if (mode) { modeId = mode_from_name(mode); if (modeId < 0) bad = 1; }
     if (lang && _wcsicmp(lang, L"en") && _wcsicmp(lang, L"hu")) bad = 1;
     if (help || bad) { usage(); return bad ? RC_USAGE : RC_OK; }
 
@@ -140,6 +140,7 @@ int main(void) {
         wchar_t card[300]; int cc;
         status_card(&st, MODE_COCKPIT, card, 300, &cc); { wchar_t b[400]; _snwprintf(b, 400, L"%-12ls %ls", L"cockpit:", card); b[399] = 0; out_line(b); }
         status_card(&st, MODE_SINGLE, card, 300, &cc); { wchar_t b[400]; _snwprintf(b, 400, L"%-12ls %ls", L"single:", card); b[399] = 0; out_line(b); }
+        status_card(&st, MODE_ONESCREEN, card, 300, &cc); { wchar_t b[400]; _snwprintf(b, 400, L"%-12ls %ls", L"onescreen:", card); b[399] = 0; out_line(b); }
         if (json) { JVal *o = status_json(&st, &s); emit_json(o); json_free(o); }
         return RC_OK;
     }
@@ -177,7 +178,7 @@ int main(void) {
         ActionResult res; action_mode(&s, modeId, !noStart, dry, &r, &res);
         if (json) {
             JVal *o = jnew(J_OBJ);
-            jset_str(o, L"tool", L"x4switch"); jset_str(o, L"action", L"mode"); jset_str(o, L"mode", modeId == MODE_COCKPIT ? L"cockpit" : L"single");
+            jset_str(o, L"tool", L"x4switch"); jset_str(o, L"action", L"mode"); jset_str(o, L"mode", mode_name(modeId));
             jset_bool(o, L"start", !noStart); jset_bool(o, L"dryRun", dry); jset_num(o, L"exit", res.code); jset_str(o, L"result", res.result);
             jset_str(o, L"summary", res.summary); jset_num(o, L"gamePid", res.gamePid); jset_bool(o, L"hookActive", res.hookActive & 1);
             emit_json(o); json_free(o);

@@ -1,4 +1,4 @@
-/* X4Switch - the window: two large choices, a status panel, secondary actions, a details log, and a settings
+/* X4Switch - the window: three large choices, a status panel, secondary actions, a details log, and a settings
  * window. Plain Win32 + GDI, owner-drawn controls, dark theme, per-monitor DPI aware, keyboard usable. */
 #include "x4switch.h"
 #include <commdlg.h>
@@ -21,7 +21,7 @@ static const COLORREF CBG = RGBC(0x15, 0x17, 0x1c), CSURF = RGBC(0x1e, 0x22, 0x2
 static COLORREF level_color(int c) { switch (c) { case C_OK: return COK; case C_WARN: return CWARN; case C_BAD: return CBAD; case C_INFO: return CINFO; default: return CIDLE; } }
 
 /* ---- ids */
-enum { ID_CARD_C = 101, ID_CARD_S, ID_START, ID_SWITCH, ID_DASH, ID_MON, ID_LOGS, ID_SETTINGS, ID_REFRESH, ID_LANG,
+enum { ID_CARD_C = 101, ID_CARD_S, ID_START, ID_SWITCH, ID_DASH, ID_MON, ID_LOGS, ID_SETTINGS, ID_REFRESH, ID_LANG, ID_CARD_O,
        ID_ROW0 = 120, ID_DETAILS = 130,
        ID_S_GAME = 201, ID_S_BROWSE, ID_S_ARGS, ID_S_RECT, ID_S_LAUTO, ID_S_LEN, ID_S_LHU, ID_S_CLOSE, ID_S_SAVE, ID_S_CANCEL,
        ID_S_L1, ID_S_L2, ID_S_L3, ID_S_L4, ID_S_H2, ID_S_H3, ID_S_PATHS, ID_S_ERR, ID_S_DSR };
@@ -38,7 +38,7 @@ typedef struct {
     int sel, busy, statusBusy, pendingSlow, dpi, smoke;
     HFONT fTitle, fSub, fCardTitle, fBody, fSmall, fMono, fButton, fStart;
     HBRUSH brBg, brSurf, brEdit;
-    HWND card[2], start, sec[6], lang, row[5], details;
+    HWND card[MODE_COUNT], start, sec[6], lang, row[5], details;
     /* settings window */
     HWND sGame, sArgs, sRect, sLang[3], sClose, sDsr, sErr;
     int sLangSel, sCloseOn, sDsrOn;
@@ -106,6 +106,12 @@ static void draw_icon(HDC dc, int mode, int x, int y, int sel) {
         frame(dc, x + S(58), y + S(8), S(18), S(20), c, pw);
         HBRUSH b = CreateSolidBrush(sel ? CACC : CSURF3); RECT r = { x + S(23), y + S(5), x + S(53), y + S(31) };
         FillRect(dc, &r, b); DeleteObject(b);
+    } else if (mode == MODE_ONESCREEN) {
+        /* one laptop screen, nothing beside it */
+        frame(dc, x + S(14), y + S(2), S(50), S(30), c, pw);
+        HBRUSH b = CreateSolidBrush(sel ? CACC : CSURF3); RECT r = { x + S(17), y + S(5), x + S(61), y + S(29) };
+        FillRect(dc, &r, b); DeleteObject(b);
+        RECT base = { x + S(6), y + S(32), x + S(72), y + S(36) }; HBRUSH bb = CreateSolidBrush(c); FillRect(dc, &base, bb); DeleteObject(bb);
     } else {
         frame(dc, x + S(4), y + S(2), S(44), S(32), c, pw);
         HBRUSH b = CreateSolidBrush(sel ? CACC : CSURF3); RECT r = { x + S(7), y + S(5), x + S(45), y + S(31) };
@@ -117,6 +123,10 @@ static void draw_icon(HDC dc, int mode, int x, int y, int sel) {
     }
 }
 
+static const StrId CARD_TITLE[MODE_COUNT] = { S_COCKPIT_TITLE, S_SINGLE_TITLE, S_ONESCREEN_TITLE };
+static const StrId CARD_DESC[MODE_COUNT] = { S_COCKPIT_DESC, S_SINGLE_DESC, S_ONESCREEN_DESC };
+static int card_mode(int id) { return id == ID_CARD_C ? MODE_COCKPIT : id == ID_CARD_S ? MODE_SINGLE : id == ID_CARD_O ? MODE_ONESCREEN : -1; }
+
 /* ---- owner-drawn controls */
 static void draw_card(HDC dc, RECT rc, int mode, UINT state, int hover) {
     int sel = A.sel == mode;
@@ -125,22 +135,22 @@ static void draw_card(HDC dc, RECT rc, int mode, UINT state, int hover) {
     COLORREF fill = sel ? CSURF3 : (hover ? CSURF2 : CSURF);
     COLORREF border = sel ? CACC : (hover ? CBORDER : CSURF2);
     fill_round(dc, rc, S(14), fill, border, sel ? S(2) : 1);
-    int pad = S(18);
-    draw_icon(dc, mode, rc.left + pad, rc.top + S(20), sel);
+    int pad = S(16);
+    draw_icon(dc, mode, rc.left + pad, rc.top + S(16), sel);
     /* radio mark */
-    int rx = rc.right - S(26), ry = rc.top + S(26);
+    int rx = rc.right - S(24), ry = rc.top + S(26);
     dot(dc, rx, ry, S(18), sel ? CACC : CBORDER);
     dot(dc, rx, ry, S(12), sel ? CSURF3 : fill);
     if (sel) dot(dc, rx, ry, S(8), CACC2);
-    RECT t = { rc.left + pad + S(92), rc.top + S(18), rc.right - S(44), rc.top + S(44) };
-    text(dc, tr(mode == MODE_COCKPIT ? S_COCKPIT_TITLE : S_SINGLE_TITLE), t, A.fCardTitle, disabled ? CMUTED : CTEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    RECT t = { rc.left + pad, rc.top + S(60), rc.right - pad, rc.top + S(86) };
+    text(dc, tr(CARD_TITLE[mode]), t, A.fCardTitle, disabled ? CMUTED : CTEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     wchar_t st[300]; int col = C_IDLE;
     if (A.s) status_card(&A.st, mode, st, 300, &col); else st[0] = 0;
-    dot(dc, t.left + S(5), rc.top + S(56), S(8), level_color(col));
-    RECT sr = { t.left + S(16), rc.top + S(46), rc.right - S(16), rc.top + S(66) };
+    dot(dc, t.left + S(5), rc.top + S(100), S(8), level_color(col));
+    RECT sr = { t.left + S(16), rc.top + S(90), rc.right - pad, rc.top + S(110) };
     text(dc, st, sr, A.fSmall, level_color(col) == CIDLE ? CMUTED : level_color(col), DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    RECT d = { rc.left + pad, rc.top + S(84), rc.right - pad, rc.bottom - S(14) };
-    text(dc, tr(mode == MODE_COCKPIT ? S_COCKPIT_DESC : S_SINGLE_DESC), d, A.fBody, CMUTED, DT_LEFT | DT_WORDBREAK);
+    RECT d = { rc.left + pad, rc.top + S(116), rc.right - pad, rc.bottom - S(10) };
+    text(dc, tr(CARD_DESC[mode]), d, A.fBody, CMUTED, DT_LEFT | DT_WORDBREAK);
     if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
         RECT f = rc; InflateRect(&f, -S(5), -S(5));
         HPEN p = CreatePen(PS_DOT, 1, CTEXT); HGDIOBJ op = SelectObject(dc, p), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
@@ -202,7 +212,7 @@ static void draw_row(HDC dc, RECT rc, HWND h) {
 static void draw_item(DRAWITEMSTRUCT *di) {
     HWND h = di->hwndItem; int id = (int)di->CtlID;
     int hover = (int)(INT_PTR)GetPropW(h, L"x4hover");
-    if (id == ID_CARD_C || id == ID_CARD_S) draw_card(di->hDC, di->rcItem, id == ID_CARD_C ? MODE_COCKPIT : MODE_SINGLE, di->itemState, hover);
+    if (card_mode(id) >= 0) draw_card(di->hDC, di->rcItem, card_mode(id), di->itemState, hover);
     else if (id >= ID_ROW0 && id < ID_ROW0 + 5) draw_row(di->hDC, di->rcItem, h);
     else if (id == ID_S_CLOSE) draw_toggle(di->hDC, di->rcItem, h, di->itemState, hover, A.sCloseOn);
     else if (id == ID_S_DSR) draw_toggle(di->hDC, di->rcItem, h, di->itemState, hover, A.sDsrOn);
@@ -237,7 +247,7 @@ static HWND mkbtn(HWND parent, int id, const wchar_t *t) {
 static void set_start_text(void) {
     wchar_t t[300];
     if (A.busy) wcscpy(t, tr(S_WORKING));
-    else _snwprintf(t, 300, tr(S_START_FMT), tr(A.sel == MODE_COCKPIT ? S_COCKPIT_TITLE : S_SINGLE_TITLE));
+    else _snwprintf(t, 300, tr(S_START_FMT), tr(CARD_TITLE[A.sel]));
     t[299] = 0;
     SetWindowTextW(A.start, t);
     InvalidateRect(A.start, NULL, FALSE);
@@ -254,10 +264,10 @@ static void apply_status(void) {
         InvalidateRect(A.row[i], NULL, FALSE);
     }
     /* card texts mirror what is drawn (for accessibility tools and the smoke test) */
-    for (int m = 0; m < 2; m++) {
+    for (int m = 0; m < MODE_COUNT; m++) {
         wchar_t st[300], t[900]; int c;
         status_card(&A.st, m, st, 300, &c);
-        _snwprintf(t, 900, L"%ls\n%ls\n%ls", tr(m == MODE_COCKPIT ? S_COCKPIT_TITLE : S_SINGLE_TITLE), tr(m == MODE_COCKPIT ? S_COCKPIT_DESC : S_SINGLE_DESC), st);
+        _snwprintf(t, 900, L"%ls\n%ls\n%ls", tr(CARD_TITLE[m]), tr(CARD_DESC[m]), st);
         t[899] = 0;
         SetWindowTextW(A.card[m], t);
         InvalidateRect(A.card[m], NULL, FALSE);
@@ -274,20 +284,19 @@ static void apply_texts(void) {
     InvalidateRect(A.hwnd, NULL, TRUE);
 }
 
-/* ---- layout (DIP: client 900 x 670) */
+/* ---- layout (DIP: client 900 x 702) */
 #define CW 900
-#define CH 670
+#define CH 702
 static void layout(void) {
     int M = S(24), W = S(CW);
-    int cw = (W - 2 * M - S(16)) / 2;
+    int cw = (W - 2 * M - 2 * S(16)) / MODE_COUNT;
     MoveWindow(A.lang, W - M - S(92), S(22), S(92), S(30), FALSE);
-    MoveWindow(A.card[0], M, S(88), cw, S(156), FALSE);
-    MoveWindow(A.card[1], M + cw + S(16), S(88), cw, S(156), FALSE);
-    MoveWindow(A.start, M, S(258), W - 2 * M, S(52), FALSE);
-    for (int i = 0; i < 5; i++) MoveWindow(A.row[i], M + S(16), S(366) + i * S(26), W - 2 * M - S(32), S(24), FALSE);
+    for (int m = 0; m < MODE_COUNT; m++) MoveWindow(A.card[m], M + m * (cw + S(16)), S(88), cw, S(188), FALSE);
+    MoveWindow(A.start, M, S(290), W - 2 * M, S(52), FALSE);
+    for (int i = 0; i < 5; i++) MoveWindow(A.row[i], M + S(16), S(398) + i * S(26), W - 2 * M - S(32), S(24), FALSE);
     int bw = (W - 2 * M - 5 * S(8)) / 6;
-    for (int i = 0; i < 6; i++) MoveWindow(A.sec[i], M + i * (bw + S(8)), S(512), bw, S(46), FALSE);
-    MoveWindow(A.details, M + S(10), S(574), W - 2 * M - S(20), S(62), FALSE);
+    for (int i = 0; i < 6; i++) MoveWindow(A.sec[i], M + i * (bw + S(8)), S(544), bw, S(46), FALSE);
+    MoveWindow(A.details, M + S(10), S(606), W - 2 * M - S(20), S(62), FALSE);
     SendMessageW(A.details, WM_SETFONT, (WPARAM)A.fMono, FALSE);
     InvalidateRect(A.hwnd, NULL, TRUE);
 }
@@ -300,14 +309,14 @@ static void paint_main(HDC dc, RECT rc) {
     RECT st = { M, S(52), W - M - S(110), S(76) };
     text(dc, tr(S_SUBTITLE), st, A.fSub, CMUTED, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     /* status panel */
-    RECT p = { M, S(326), W - M, S(500) };
+    RECT p = { M, S(358), W - M, S(532) };
     fill_round(dc, p, S(14), CSURF, CSURF2, 1);
-    RECT ph = { M + S(16), S(334), W - M - S(16), S(360) };
+    RECT ph = { M + S(16), S(366), W - M - S(16), S(392) };
     text(dc, tr(S_STATUS), ph, A.fCardTitle, CTEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     /* details box */
-    RECT d = { M, S(568), W - M, S(642) };
+    RECT d = { M, S(600), W - M, S(674) };
     fill_round(dc, d, S(10), CEDIT, CSURF2, 1);
-    RECT h = { M, S(646), W - M, S(666) };
+    RECT h = { M, S(678), W - M, S(698) };
     text(dc, tr(S_HINT), h, A.fSmall, CIDLE, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     wchar_t v[80]; _snwprintf(v, 80, L"X4Switch %ls", X4S_VERSION); v[79] = 0;
     text(dc, v, h, A.fSmall, CIDLE, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
@@ -380,8 +389,7 @@ static void refresh(int slow) {
 
 static void set_busy(int b) {
     A.busy = b;
-    int ids[] = { 0, 1 };
-    for (int i = 0; i < 2; i++) EnableWindow(A.card[ids[i]], !b);
+    for (int m = 0; m < MODE_COUNT; m++) EnableWindow(A.card[m], !b);
     EnableWindow(A.start, !b);
     EnableWindow(A.sec[0], !b); EnableWindow(A.sec[1], !b); EnableWindow(A.sec[2], !b); EnableWindow(A.sec[4], !b);
     set_start_text();
@@ -400,10 +408,10 @@ static void run_job(int kind, int mode, int start) {
 static void select_mode(int m, int save) {
     if (A.sel == m && !save) return;
     A.sel = m;
-    InvalidateRect(A.card[0], NULL, FALSE); InvalidateRect(A.card[1], NULL, FALSE);
+    for (int i = 0; i < MODE_COUNT; i++) InvalidateRect(A.card[i], NULL, FALSE);
     set_start_text();
-    if (save && wcscmp(A.s->lastMode, m == MODE_COCKPIT ? L"cockpit" : L"single")) {
-        wcscpy(A.s->lastMode, m == MODE_COCKPIT ? L"cockpit" : L"single");
+    if (save && wcscmp(A.s->lastMode, mode_name(m))) {
+        wcscpy(A.s->lastMode, mode_name(m));
         if (!A.smoke || g_smokeSave) settings_save(A.s);
     }
 }
@@ -426,8 +434,8 @@ static void toggle_lang(void) {
 
 static void command(int id, int code) {
     switch (id) {
-    case ID_CARD_C: case ID_CARD_S: {
-        int m = id == ID_CARD_C ? MODE_COCKPIT : MODE_SINGLE;
+    case ID_CARD_C: case ID_CARD_S: case ID_CARD_O: {
+        int m = card_mode(id);
         if (code == BN_CLICKED) select_mode(m, 1);
         else if (code == BN_DOUBLECLICKED) { select_mode(m, 1); run_job(JOB_MODE, A.sel, 1); }
         break;
@@ -446,7 +454,7 @@ static void command(int id, int code) {
 static void dpi_changed(int dpi) {
     A.dpi = dpi;
     fonts_make();
-    HWND kids[] = { A.card[0], A.card[1], A.start, A.lang, A.sec[0], A.sec[1], A.sec[2], A.sec[3], A.sec[4], A.sec[5] };
+    HWND kids[] = { A.card[0], A.card[1], A.card[2], A.start, A.lang, A.sec[0], A.sec[1], A.sec[2], A.sec[3], A.sec[4], A.sec[5] };
     for (unsigned i = 0; i < sizeof kids / sizeof kids[0]; i++) SendMessageW(kids[i], WM_SETFONT, (WPARAM)A.fButton, FALSE);
     layout();
 }
@@ -679,8 +687,11 @@ static int keydown(MSG *msg) {
         return 1;
     }
     case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
-        if (f == A.card[0] || f == A.card[1]) {
-            int m = (msg->wParam == VK_LEFT || msg->wParam == VK_UP) ? MODE_COCKPIT : MODE_SINGLE;
+        for (int c = 0; c < MODE_COUNT; c++) if (f == A.card[c]) {
+            /* left/up: the card before, right/down: the card after (no wrap-around) */
+            int m = (msg->wParam == VK_LEFT || msg->wParam == VK_UP) ? c - 1 : c + 1;
+            if (m < 0) m = 0;
+            if (m >= MODE_COUNT) m = MODE_COUNT - 1;
             select_mode(m, 1); SetFocus(A.card[m]);
             return 1;
         }
@@ -703,7 +714,7 @@ static int render_bmp(const wchar_t *path) {
     if (!bmp) { DeleteDC(mem); return 0; }
     HGDIOBJ ob = SelectObject(mem, bmp);
     paint_main(mem, rc);
-    HWND kids[] = { A.card[0], A.card[1], A.start, A.lang, A.sec[0], A.sec[1], A.sec[2], A.sec[3], A.sec[4], A.sec[5], A.row[0], A.row[1], A.row[2], A.row[3], A.row[4] };
+    HWND kids[] = { A.card[0], A.card[1], A.card[2], A.start, A.lang, A.sec[0], A.sec[1], A.sec[2], A.sec[3], A.sec[4], A.sec[5], A.row[0], A.row[1], A.row[2], A.row[3], A.row[4] };
     for (unsigned i = 0; i < sizeof kids / sizeof kids[0]; i++) {
         RECT kr; GetWindowRect(kids[i], &kr); MapWindowPoints(NULL, A.hwnd, (POINT *)&kr, 2);
         DRAWITEMSTRUCT di; memset(&di, 0, sizeof di);
@@ -766,7 +777,7 @@ static void dump_all(HANDLE f, const wchar_t *tag) {
 int gui_run(Settings *s, const wchar_t *smokeFile, const wchar_t *renderFile, int holdMs) {
     memset(&A, 0, sizeof A);
     A.s = s; A.smoke = smokeFile && *smokeFile;
-    A.sel = !wcscmp(s->lastMode, L"single") ? MODE_SINGLE : MODE_COCKPIT;
+    A.sel = mode_from_name(s->lastMode); if (A.sel < 0) A.sel = MODE_COCKPIT;
     A.brBg = CreateSolidBrush(CBG); A.brSurf = CreateSolidBrush(CSURF); A.brEdit = CreateSolidBrush(CEDIT);
     HINSTANCE hi = GetModuleHandleW(NULL);
     WNDCLASSEXW wc; memset(&wc, 0, sizeof wc); wc.cbSize = sizeof wc;
@@ -800,6 +811,7 @@ int gui_run(Settings *s, const wchar_t *smokeFile, const wchar_t *renderFile, in
 
     A.card[0] = mkbtn(A.hwnd, ID_CARD_C, L"");
     A.card[1] = mkbtn(A.hwnd, ID_CARD_S, L"");
+    A.card[2] = mkbtn(A.hwnd, ID_CARD_O, L"");
     A.start = mkbtn(A.hwnd, ID_START, L"");
     static const int secIds[6] = { ID_SWITCH, ID_DASH, ID_MON, ID_LOGS, ID_SETTINGS, ID_REFRESH };
     for (int i = 0; i < 6; i++) A.sec[i] = mkbtn(A.hwnd, secIds[i], L"");
@@ -829,7 +841,7 @@ int gui_run(Settings *s, const wchar_t *smokeFile, const wchar_t *renderFile, in
             int before = A.sel;
             MSG km; memset(&km, 0, sizeof km); km.hwnd = A.card[0]; km.message = WM_KEYDOWN; km.wParam = VK_RIGHT;
             keydown(&km);
-            wchar_t kl[200]; _snwprintf(kl, 200, L"keyboard: right arrow on the cockpit card -> selected %ls (before %ls)\r\n", A.sel == MODE_SINGLE ? L"single" : L"cockpit", before == MODE_SINGLE ? L"single" : L"cockpit");
+            wchar_t kl[200]; _snwprintf(kl, 200, L"keyboard: right arrow on the cockpit card -> selected %ls (before %ls)\r\n", mode_name(A.sel), mode_name(before));
             kl[199] = 0; dump_w(f, kl);
             if (!g_smokeSave) select_mode(before, 0);
             if (renderFile && *renderFile) { int ok = render_bmp(renderFile); dump_w(f, ok ? L"render: ok\r\n" : L"render: FAILED\r\n"); }

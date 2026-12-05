@@ -1,12 +1,13 @@
 # X4Switch — choose how X4: Foundations starts
 
 A small Windows program (`X4Switch.exe`, plain C + Win32, ~350 KB, no installer, no .NET, no downloads) that starts
-**X4: Foundations** in one of two ways, so you never run scripts by hand:
+**X4: Foundations** in one of three ways, so you never run scripts by hand:
 
 | Choice | What happens |
 |---|---|
 | **Cockpit – three monitors** | One borderless game window across side \| centre \| side monitors (the [x4cockpit3](../x4cockpit3) kit's window hook). |
 | **Single monitor + dashboard** | The normal game on the main monitor, the [X4 Companion](../x4companion) map in a browser window beside it. |
+| **One screen – full size** | The game full size on the main screen at its resolution (e.g. a laptop alone), no dashboard window. |
 
 ## Why an external program (and not a switch inside the game)
 
@@ -14,7 +15,7 @@ The cockpit needs the game window's size and the window hook **when the game pro
 loaded before X4's own code runs, and X4 fixes its window/render size at start. A running game cannot be moved from
 one mode to the other. So the switch is a small launcher that sets the mode and then starts the game.
 
-## How the two modes work
+## How the three modes work
 
 **Cockpit** (the game must be closed — X4Switch never closes or kills it):
 1. checks the game exe, the kit and the hook files (`native\out\launcher.exe`, `x4c3hook.dll`);
@@ -37,6 +38,14 @@ one mode to the other. So the switch is a small launcher that sets the mode and 
    opens the window — the companion's checks prevent a second server or a second window. Without the companion the
    choice still works as "single monitor, no dashboard" and says so.
 
+**One screen – full size** (game closed; needs the kit, never touches the monitors):
+1. `cockpit.ps1 off` as above, so every key gets its normal value back;
+2. `cockpit.ps1 on -Preset onescreen`: backup, then the kit's `onescreen` values (default `borderless` true,
+   `fullscreen` false, `res_width`/`res_height` = the primary monitor's resolution); the originals are saved, so the
+   next *Single* or *Cockpit* start restores them; the companion skip flag is set (no dashboard window over the game);
+3. starts `X4.exe` normally and detached. `--dry-run` shows the onescreen diff against the current file (the
+   `off` step is not applied in a dry run).
+
 **Detached** means: the game, the launcher, the server and the browser window are created by the WMI service, not as
 children of X4Switch — closing (or killing) X4Switch never closes the game.
 
@@ -57,7 +66,7 @@ double-click the card). The last choice is remembered.
 Keyboard: **← / →** choose, **Enter** start, **Tab** move between buttons, **F5** refresh the status, **Esc** closes Settings.
 
 The window shows:
-- the two choices, each with a one-line description and a live status line ("Ready", "Not ready: monitor
+- the three choices, each with a one-line description and a live status line ("Ready", "Not ready: monitor
   arrangement", "Running now", "The game is running – close it to switch", …);
 - a status panel: game (running? started in which mode?), config mode (cockpit ON/OFF from the kit), monitor
   arrangement in plain words (e.g. `DELL P2714H | VG34VQL3A | DELL P2714H – OK`), dashboard (server up/down,
@@ -70,7 +79,7 @@ English is the default; Hungarian follows the Windows UI language or the Setting
 ## Command line (scripts and tests)
 
 ```bat
-X4Switch.exe --mode cockpit|single [--no-start] [--dry-run] [--json]
+X4Switch.exe --mode cockpit|single|onescreen [--no-start] [--dry-run] [--json]
 X4Switch.exe --status [--json]          :: read-only (also: --dry-run alone)
 X4Switch.exe --open-dashboard [--dry-run]
 X4Switch.exe --check-monitors

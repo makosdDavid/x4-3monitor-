@@ -132,6 +132,13 @@ void rep(const Reporter *r, int kind, const wchar_t *fmt, ...) {
 }
 
 /* ------------------------------------------------------------------ settings */
+const wchar_t *mode_name(int mode) { return mode == MODE_SINGLE ? L"single" : mode == MODE_ONESCREEN ? L"onescreen" : L"cockpit"; }
+int mode_from_name(const wchar_t *n) {
+    if (!n) return -1;
+    for (int m = 0; m < MODE_COUNT; m++) if (!_wcsicmp(n, mode_name(m))) return m;
+    return -1;
+}
+
 void settings_init(Settings *s, const wchar_t *exeDir, const wchar_t *settingsFile, const wchar_t *logDir) {
     memset(s, 0, sizeof *s);
     full_path(s->exeDir, X4S_PATH, exeDir);
@@ -161,7 +168,7 @@ int settings_load(Settings *s) {
     s->doc = d;
     sget(d, L"language", s->language, 8);
     sget(d, L"lastMode", s->lastMode, 16);
-    if (wcscmp(s->lastMode, L"single")) wcopy(s->lastMode, 16, L"cockpit");
+    if (mode_from_name(s->lastMode) < 0) wcopy(s->lastMode, 16, L"cockpit");
     sget(d, L"gameExe", s->gameExe, X4S_PATH);
     sget(d, L"gameArgs", s->gameArgs, 1024);
     sget(d, L"rect", s->rect, 64);
@@ -562,6 +569,7 @@ static DWORD WINAPI slow_cfg(LPVOID p) {
             st->cfgOn = !wcscmp(jstr(r.json, L"mode", L""), L"on");
             st->cfgValuesMatch = jbool(r.json, L"valuesMatch", 0);
             st->cfgFlagPresent = jbool(r.json, L"flagPresent", 0);
+            wcopy(st->cfgPreset, 16, jstr(r.json, L"preset", L"cockpit"));
             wcopy(st->cfgSince, 40, jstr(r.json, L"since", L""));
             JVal *mm = jget(r.json, L"mismatch");
             st->cfgMismatchCount = mm && mm->t == J_ARR ? mm->n : 0;
@@ -630,6 +638,10 @@ void status_lines(const Status *st, const Settings *s, wchar_t L_[5][700], int c
     if (!st->kitPresent) { wfmt(L_[1], 700, tr(S_CFG_KIT_MISSING), s->rCockpitDir); col[1] = C_WARN; }
     else if (!st->slowDone) { wcopy(L_[1], 700, tr(S_CHECKING)); col[1] = C_IDLE; }
     else if (!st->cfgKnown) { wfmt(L_[1], 700, tr(S_CFG_UNKNOWN), st->cfgError); col[1] = C_WARN; }
+    else if (st->cfgOn && !wcscmp(st->cfgPreset, L"onescreen")) {
+        if (st->cfgValuesMatch) { wfmt(L_[1], 700, tr(S_CFG_ONESCREEN), st->cfgSince); col[1] = C_OK; }
+        else { wfmt(L_[1], 700, tr(S_CFG_ONESCREEN_DIFF), st->cfgSince, st->cfgMismatch); col[1] = C_WARN; }
+    }
     else if (st->cfgOn && st->cfgValuesMatch) { wfmt(L_[1], 700, tr(S_CFG_ON), st->cfgSince); col[1] = C_OK; }
     else if (st->cfgOn) { wfmt(L_[1], 700, tr(S_CFG_ON_DIFF), st->cfgSince, st->cfgMismatch); col[1] = C_WARN; }
     else { wcopy(L_[1], 700, tr(S_CFG_OFF)); col[1] = C_INFO; if (st->cfgFlagPresent) { wcat(L_[1], 700, tr(S_CFG_FLAG_STALE)); col[1] = C_WARN; } }
@@ -655,7 +667,10 @@ void status_lines(const Status *st, const Settings *s, wchar_t L_[5][700], int c
 
 void status_card(const Status *st, int mode, wchar_t *out, int cap, int *color) {
     if (st->gameRunning) {
-        int mine = mode == MODE_COCKPIT ? (st->gameMode == GM_COCKPIT_ACTIVE || st->gameMode == GM_COCKPIT_NOHOOK) : st->gameMode == GM_NORMAL;
+        /* a normal start belongs to the one-screen choice while the kit's onescreen preset is on, else to "single" */
+        int one = st->cfgOn && !wcscmp(st->cfgPreset, L"onescreen");
+        int mine = mode == MODE_COCKPIT ? (st->gameMode == GM_COCKPIT_ACTIVE || st->gameMode == GM_COCKPIT_NOHOOK)
+                 : st->gameMode == GM_NORMAL && (mode == MODE_ONESCREEN ? one : !one);
         wcopy(out, cap, tr(mine ? S_CARD_RUNNING : S_CARD_CLOSE_FIRST)); *color = mine ? C_OK : C_WARN; return;
     }
     if (!st->gameExePresent) { wfmt(out, cap, tr(S_CARD_NOT_READY), tr(S_R_GAME)); *color = C_BAD; return; }
@@ -665,6 +680,10 @@ void status_card(const Status *st, int mode, wchar_t *out, int cap, int *color) 
         if (!st->slowDone) { wcopy(out, cap, tr(S_CHECKING)); *color = C_IDLE; return; }
         if (st->layoutKnown && !st->layoutOk) { wfmt(out, cap, tr(S_CARD_NOT_READY), tr(S_R_LAYOUT)); *color = C_BAD; return; }
         wcopy(out, cap, tr(S_CARD_READY)); *color = C_OK; return;
+    }
+    if (mode == MODE_ONESCREEN) {
+        if (!st->kitPresent) { wfmt(out, cap, tr(S_CARD_NOT_READY), tr(S_R_KIT)); *color = C_BAD; return; }
+        wcopy(out, cap, tr(S_CARD_ONESCREEN)); *color = C_OK; return;
     }
     if (!st->companionInstalled) { wcopy(out, cap, tr(S_CARD_SINGLE_NODASH)); *color = C_INFO; return; }
     wcopy(out, cap, tr(st->watcherRunning ? S_CARD_SINGLE_WATCHER : S_CARD_SINGLE_SELF)); *color = C_OK;
@@ -685,6 +704,7 @@ JVal *status_json(const Status *st, const Settings *s) {
     jset_str(c, L"mode", !st->cfgKnown ? L"unknown" : st->cfgOn ? L"on" : L"off");
     jset_bool(c, L"valuesMatch", st->cfgValuesMatch); jset_str(c, L"since", st->cfgSince); jset_str(c, L"mismatch", st->cfgMismatch);
     jset_bool(c, L"flagPresent", st->cfgFlagPresent); jset_str(c, L"error", st->cfgError);
+    jset_str(c, L"preset", st->cfgOn ? st->cfgPreset : L"");
     jset(o, L"config", c);
     jset_bool(l, L"known", st->layoutKnown); jset_bool(l, L"ok", st->layoutOk); jset_bool(l, L"byGeometry", st->layoutGeo);
     jset_bool(l, L"fromRect", st->layoutFromRect); jset_str(l, L"summary", st->layoutSummary); jset_str(l, L"problems", st->layoutProblem);
@@ -702,6 +722,7 @@ JVal *status_json(const Status *st, const Settings *s) {
     wchar_t card[300]; int cc;
     status_card(st, MODE_COCKPIT, card, 300, &cc); jset_str(o, L"cockpitCard", card);
     status_card(st, MODE_SINGLE, card, 300, &cc); jset_str(o, L"singleCard", card);
+    status_card(st, MODE_ONESCREEN, card, 300, &cc); jset_str(o, L"onescreenCard", card);
     return o;
 }
 
@@ -835,10 +856,49 @@ static int run_companion(const Settings *s, const wchar_t *mode, int dry, const 
     return okk;
 }
 
+/* config.xml back to the normal values through the kit's 'cockpit.ps1 off' ("already off" is fine).
+ * 0 = stop: the result is set and reported. */
+static int kit_off(const Settings *s, int dryRun, const Reporter *r, ActionResult *res) {
+    wchar_t m[1500], args[3000];
+    wcopy(args, 3000, L"off -Json"); if (dryRun) wcat(args, 3000, L" -WhatIf");
+    cockpit_common_args(s, args, 3000);
+    cockpit_window_args(s, args, 3000);
+    ScriptRun o;
+    if (!run_kit(s, L"cockpit.ps1", args, 90, r, &o, res)) return 0;
+    const wchar_t *cr = jstr(o.json, L"result", L"");
+    if (!wcscmp(cr, L"off")) {
+        const wchar_t *bk = jstr(o.json, L"backup", L""); wchar_t what[X4S_PATH + 40];
+        if (bk[0]) wfmt(what, X4S_PATH + 40, L"backup %ls", bk); else wcopy(what, X4S_PATH + 40, L"no value had to change");
+        wfmt(m, 1500, tr(M_CFG_OFF), what); rep(r, K_OK, L"%ls", m);
+    }
+    else if (!wcscmp(cr, L"already-off")) rep(r, K_OK, L"%ls", tr(M_CFG_ALREADY_OFF));
+    else if (!wcscmp(cr, L"whatif")) { wchar_t w2[80]; wfmt(w2, 80, L"WhatIf, %d change(s)", (int)jnum(o.json, L"changed", 0)); wfmt(m, 1500, tr(M_CFG_OFF), w2); rep(r, K_INFO, L"%ls", m); }
+    else if (!wcsncmp(cr, L"refused", 7)) { wfmt(m, 1500, tr(M_CFG_REFUSED), jstr(o.json, L"message", cr)); rep(r, K_ERR, L"%ls", m); res_set(res, RC_REFUSED, cr, m); script_free(&o); return 0; }
+    else { wfmt(m, 1500, tr(M_CFG_ERROR), jstr(o.json, L"message", cr)); rep(r, K_ERR, L"%ls", m); res_set(res, RC_ERROR, L"config-error", m); script_free(&o); return 0; }
+    script_free(&o);
+    return 1;
+}
+
+/* X4.exe started normally and detached (WMI) with the game arguments; *gh = a SYNCHRONIZE handle (or NULL) for the
+ * early-exit check. Dry run: only the command. 0 = the start failed (result set and reported). */
+static int start_game_plain(const Settings *s, int dryRun, const Reporter *r, ActionResult *res, HANDLE *gh) {
+    wchar_t m[1500], cmd[X4S_PATH + 1100], q[X4S_PATH + 4];
+    *gh = NULL;
+    quote_arg(q, X4S_PATH + 4, s->rGameExe);
+    if (s->gameArgs[0]) wfmt(cmd, X4S_PATH + 1100, L"%ls %ls", q, s->gameArgs); else wcopy(cmd, X4S_PATH + 1100, q);
+    if (dryRun) { wfmt(m, 1500, tr(M_DRY_GAME_CMD), cmd); rep(r, K_INFO, L"%ls", m); res_set(res, RC_OK, L"whatif", m); return 1; }
+    rep(r, K_STEP, tr(M_STARTING_GAME), cmd);
+    DWORD gp = 0; wchar_t err[400];
+    if (!wmi_create_process(cmd, s->rGameDir, 0, &gp, err, 400)) { wfmt(m, 1500, tr(M_GAME_START_FAILED), err); rep(r, K_ERR, L"%ls", m); res_set(res, RC_ERROR, L"start-failed", m); return 0; }
+    res->gamePid = gp;
+    *gh = OpenProcess(SYNCHRONIZE, FALSE, gp);
+    wfmt(m, 1500, tr(M_GAME_STARTED), gp); rep(r, K_OK, L"%ls", m); res_set(res, RC_OK, L"started", m);
+    return 1;
+}
 void action_mode(const Settings *s, int mode, int start, int dryRun, const Reporter *r, ActionResult *res) {
     memset(res, 0, sizeof *res);
     wchar_t m[1500], args[3000];
-    log_line(L"action: mode=%ls start=%d dry=%d", mode == MODE_COCKPIT ? L"cockpit" : L"single", start, dryRun);
+    log_line(L"action: mode=%ls start=%d dry=%d", mode_name(mode), start, dryRun);
     if (dryRun) rep(r, K_WARN, L"%ls", tr(M_DRY_RUN));
     if (!file_exists(s->rGameExe)) { wfmt(m, 1500, tr(M_GAME_EXE_MISSING), s->rGameExe); rep(r, K_ERR, L"%ls", m); res_set(res, RC_REFUSED, L"refused-game-missing", m); return; }
     DWORD pid = find_game_pid(s->rGameExe);
@@ -910,41 +970,54 @@ void action_mode(const Settings *s, int mode, int start, int dryRun, const Repor
         return;
     }
 
-    /* ---- single monitor + dashboard */
-    if (kit) {
-        wcopy(args, 3000, L"off -Json"); if (dryRun) wcat(args, 3000, L" -WhatIf");
+    /* ---- one screen, full size (e.g. the laptop alone): the monitors themselves are not touched */
+    if (mode == MODE_ONESCREEN) {
+        if (!kit) { wfmt(m, 1500, tr(M_KIT_MISSING), s->rCockpitDir); rep(r, K_ERR, L"%ls", m); res_set(res, RC_REFUSED, L"refused-kit-missing", m); return; }
+        /* 1. the normal values back first (as "single" does), so the keys onescreen leaves alone are the normal ones */
+        if (!kit_off(s, dryRun, r, res)) return;
+        /* 2. the kit's onescreen values (borderless, the primary monitor's resolution); the kit backs up config.xml,
+         *    saves the originals for the next 'off' and sets the companion skip flag (no dashboard window over the game) */
+        wcopy(args, 3000, L"on -Preset onescreen -Json"); if (dryRun) wcat(args, 3000, L" -WhatIf");
         cockpit_common_args(s, args, 3000);
-        cockpit_window_args(s, args, 3000);
+        if (s->monitorsJson[0]) arg_add(args, 3000, L"-MonitorsJson", s->monitorsJson);
         ScriptRun o;
         if (!run_kit(s, L"cockpit.ps1", args, 90, r, &o, res)) return;
         const wchar_t *cr = jstr(o.json, L"result", L"");
-        if (!wcscmp(cr, L"off")) {
-            const wchar_t *bk = jstr(o.json, L"backup", L""); wchar_t what[X4S_PATH + 40];
-            if (bk[0]) wfmt(what, X4S_PATH + 40, L"backup %ls", bk); else wcopy(what, X4S_PATH + 40, L"no value had to change");
-            wfmt(m, 1500, tr(M_CFG_OFF), what); rep(r, K_OK, L"%ls", m);
+        if (!wcscmp(cr, L"on") || !wcscmp(cr, L"whatif")) {
+            const wchar_t *bk = jstr(o.json, L"backup", L"");
+            wchar_t what[X4S_PATH + 120], sz[40];
+            wfmt(sz, 40, L"%lsx%ls", jstr(jget(jget(o.json, L"values"), L"res_width"), L"cockpit", L"?"), jstr(jget(jget(o.json, L"values"), L"res_height"), L"cockpit", L"?"));
+            if (!wcscmp(cr, L"whatif")) wfmt(what, X4S_PATH + 120, L"%ls, WhatIf, %d change(s)", sz, (int)jnum(o.json, L"changed", 0));
+            else if (bk[0]) wfmt(what, X4S_PATH + 120, L"%ls, backup %ls", sz, bk);
+            else wfmt(what, X4S_PATH + 120, L"%ls, already set", sz);
+            wfmt(m, 1500, tr(M_CFG_ONESCREEN), what); rep(r, K_OK, L"%ls", m);
+        } else if (!wcsncmp(cr, L"refused", 7)) {
+            wfmt(m, 1500, tr(M_CFG_REFUSED), jstr(o.json, L"message", cr)); rep(r, K_ERR, L"%ls", m); res_set(res, RC_REFUSED, cr, m); script_free(&o); return;
+        } else {
+            wfmt(m, 1500, tr(M_CFG_ERROR), jstr(o.json, L"message", cr)); rep(r, K_ERR, L"%ls", m); res_set(res, RC_ERROR, L"config-error", m); script_free(&o); return;
         }
-        else if (!wcscmp(cr, L"already-off")) rep(r, K_OK, L"%ls", tr(M_CFG_ALREADY_OFF));
-        else if (!wcscmp(cr, L"whatif")) { wchar_t w2[80]; wfmt(w2, 80, L"WhatIf, %d change(s)", (int)jnum(o.json, L"changed", 0)); wfmt(m, 1500, tr(M_CFG_OFF), w2); rep(r, K_INFO, L"%ls", m); }
-        else if (!wcsncmp(cr, L"refused", 7)) { wfmt(m, 1500, tr(M_CFG_REFUSED), jstr(o.json, L"message", cr)); rep(r, K_ERR, L"%ls", m); res_set(res, RC_REFUSED, cr, m); script_free(&o); return; }
-        else { wfmt(m, 1500, tr(M_CFG_ERROR), jstr(o.json, L"message", cr)); rep(r, K_ERR, L"%ls", m); res_set(res, RC_ERROR, L"config-error", m); script_free(&o); return; }
         script_free(&o);
+        if (!start) { rep(r, K_OK, L"%ls", tr(M_SWITCHED_ONESCREEN)); res_set(res, RC_OK, dryRun ? L"whatif" : L"switched", tr(M_SWITCHED_ONESCREEN)); return; }
+        HANDLE gh = NULL;
+        if (!start_game_plain(s, dryRun, r, res, &gh)) return;
+        rep(r, K_INFO, L"%ls", tr(M_ONESCREEN_NO_DASH));
+        if (gh) {
+            if (WaitForSingleObject(gh, 0) == WAIT_OBJECT_0) rep(r, K_WARN, tr(M_GAME_EXITED_EARLY), res->gamePid);
+            else rep(r, K_INFO, L"%ls", tr(M_KIT_KEEPS_GAME_SAFE));
+            CloseHandle(gh);
+        }
+        return;
+    }
+
+    /* ---- single monitor + dashboard */
+    if (kit) {
+        if (!kit_off(s, dryRun, r, res)) return;
         side_scaling(s, L"native", dryRun, r);   /* side monitors back to their normal mode for the desktop */
     } else rep(r, K_WARN, L"%ls", tr(M_SKIP_KIT_SINGLE));
     if (!start) { rep(r, K_OK, L"%ls", tr(M_SWITCHED_SINGLE)); res_set(res, RC_OK, dryRun ? L"whatif" : L"switched", tr(M_SWITCHED_SINGLE)); return; }
 
-    wchar_t cmd[X4S_PATH + 1100], q[X4S_PATH + 4];
-    quote_arg(q, X4S_PATH + 4, s->rGameExe);
-    if (s->gameArgs[0]) wfmt(cmd, X4S_PATH + 1100, L"%ls %ls", q, s->gameArgs); else wcopy(cmd, X4S_PATH + 1100, q);
     HANDLE gh = NULL;
-    if (dryRun) { wfmt(m, 1500, tr(M_DRY_GAME_CMD), cmd); rep(r, K_INFO, L"%ls", m); res_set(res, RC_OK, L"whatif", m); }
-    else {
-        rep(r, K_STEP, tr(M_STARTING_GAME), cmd);
-        DWORD gp = 0; wchar_t err[400];
-        if (!wmi_create_process(cmd, s->rGameDir, 0, &gp, err, 400)) { wfmt(m, 1500, tr(M_GAME_START_FAILED), err); rep(r, K_ERR, L"%ls", m); res_set(res, RC_ERROR, L"start-failed", m); return; }
-        res->gamePid = gp;
-        gh = OpenProcess(SYNCHRONIZE, FALSE, gp);
-        wfmt(m, 1500, tr(M_GAME_STARTED), gp); rep(r, K_OK, L"%ls", m); res_set(res, RC_OK, L"started", m);
-    }
+    if (!start_game_plain(s, dryRun, r, res, &gh)) return;
     /* dashboard */
     wchar_t wsc[X4S_PATH]; path_join(wsc, X4S_PATH, s->rCompanionDir, L"watch_x4.ps1");
     if (!file_exists(wsc)) rep(r, K_INFO, tr(M_DASH_NONE), s->rCompanionDir);

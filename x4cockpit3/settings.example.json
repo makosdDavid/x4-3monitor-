@@ -25,5 +25,12 @@
     "fov": "0.6667",
     "menuwidthscale": "auto",
     "confinemouse": "true"
+  },
+  "onescreen": {
+    "_comment": "Written by 'cockpit.ps1 on -Preset onescreen' (X4Switch: 'One screen - full size'): the game full size on ONE screen. Same allowed keys as cockpit; keys not listed keep their normal values. auto = the primary monitor's resolution. For exclusive fullscreen use fullscreen true, borderless false.",
+    "fullscreen": "false",
+    "borderless": "true",
+    "res_width": "auto",
+    "res_height": "auto"
   }
 }
